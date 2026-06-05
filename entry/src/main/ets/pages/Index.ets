@@ -53,6 +53,7 @@ struct Index {
   @State faceStageStatus: FaceStageStatus = 'waitingPermission';
   @State cameraReady: boolean = false;
   @State faceModeLabel: string = FaceService.modeLabel();
+  @State demoSignMode: boolean = false;
 
   aboutToAppear(): void {
     const context = getContext(this) as common.UIAbilityContext;
@@ -475,6 +476,7 @@ struct Index {
           .width('100%')
         this.SettingsRow('bell', '通知管理', '课程开始前提醒', false)
         this.SettingsToggleRow()
+        this.DemoSignWindowRow()
       }
       .width('100%')
 
@@ -1242,6 +1244,37 @@ struct Index {
   }
 
   @Builder
+  DemoSignWindowRow() {
+    Row({ space: 14 }) {
+      this.IconBox('clock', 40, 30, BLUE)
+      Column({ space: 4 }) {
+        Text('演示签到窗口')
+          .fontSize(17)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.primaryText())
+        Text(this.demoSignMode ? `当前演示：${this.demoCourseName()}` : '使用真实时间判断签到窗口')
+          .fontSize(13)
+          .fontColor(this.secondaryText())
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+      Toggle({ type: ToggleType.Switch, isOn: this.demoSignMode })
+        .selectedColor(BLUE)
+        .onChange((isOn: boolean) => {
+          this.demoSignMode = isOn;
+          this.showAllRecords = false;
+          this.toast(isOn ? '已开启演示签到窗口' : '已恢复真实时间');
+        })
+    }
+    .width('100%')
+    .padding(18)
+    .justifyContent(FlexAlign.SpaceBetween)
+    .backgroundColor(this.surface())
+    .borderRadius(8)
+    .shadow(this.cardShadow())
+  }
+
+  @Builder
   FaceDataSettingsCard() {
     Column({ space: 12 }) {
       Text('人脸与隐私')
@@ -1389,7 +1422,7 @@ struct Index {
       this.startEnrollFlow();
       return;
     }
-    const course = CourseService.activeSignCourse(this.records);
+    const course = CourseService.activeSignCourse(this.records, this.now());
     if (!course) {
       this.toast(this.todayCourses().length === 0 ? '今日无课程' : '当前不在签到时间内');
       return;
@@ -1517,11 +1550,11 @@ struct Index {
   }
 
   private async recordFailedAttendance(message: string): Promise<void> {
-    const course = this.activeCourseId.length > 0 ? CourseService.courseById(this.activeCourseId) : CourseService.activeSignCourse(this.records);
+    const course = this.activeCourseId.length > 0 ? CourseService.courseById(this.activeCourseId) : CourseService.activeSignCourse(this.records, this.now());
     if (!course || !this.loggedIn) {
       return;
     }
-    const record = AttendanceService.createFailureRecord(this.user.userId, course, message);
+    const record = AttendanceService.createFailureRecord(this.user.userId, course, message, this.now());
     this.records = [record, ...this.records];
     await this.store.saveRecords(this.currentStudentId, this.records);
   }
@@ -1592,22 +1625,22 @@ struct Index {
       await this.recordFailedAttendance('人脸匹配失败，请重新识别');
       return;
     }
-    const course = this.activeCourseId.length > 0 ? CourseService.courseById(this.activeCourseId) : CourseService.activeSignCourse(this.records);
+    const course = this.activeCourseId.length > 0 ? CourseService.courseById(this.activeCourseId) : CourseService.activeSignCourse(this.records, this.now());
     if (!course) {
       this.toast('当前不在签到时间内');
       this.flowPage = 'main';
       return;
     }
-    if (AttendanceService.hasSigned(this.records, course.courseId, AttendanceService.dateKey())) {
+    if (AttendanceService.hasSigned(this.records, course.courseId, AttendanceService.dateKey(this.now()))) {
       this.toast('今日该课程已签到');
       this.flowPage = 'main';
       return;
     }
-    const state = AttendanceService.courseSignState(course, this.records);
+    const state = AttendanceService.courseSignState(course, this.records, this.now());
     if (!state.canSign) {
       this.faceStageStatus = 'failed';
       const message = state.status === 'missed' ? '已超过签到窗口' : state.hint;
-      const failRecord = AttendanceService.createFailureRecord(this.user.userId, course, message, new Date(), result.method);
+      const failRecord = AttendanceService.createFailureRecord(this.user.userId, course, message, this.now(), result.method);
       this.records = [failRecord, ...this.records];
       await this.store.saveRecords(this.currentStudentId, this.records);
       this.toast(message);
@@ -1615,7 +1648,7 @@ struct Index {
       return;
     }
     this.faceStageStatus = 'success';
-    const record = AttendanceService.createSuccessRecord(this.user.userId, course, new Date(), result.method);
+    const record = AttendanceService.createSuccessRecord(this.user.userId, course, this.now(), result.method);
     this.records = [record, ...this.records];
     await this.store.saveRecords(this.currentStudentId, this.records);
     this.activeCourseId = '';
@@ -1636,18 +1669,18 @@ struct Index {
   }
 
   private todayCourses(): Course[] {
-    return CourseService.today();
+    return CourseService.today(this.now());
   }
 
   private filteredRecords(): AttendanceRecord[] {
     if (this.recordFilter === 'today') {
-      const today = AttendanceService.dateKey();
+      const today = AttendanceService.dateKey(this.now());
       return this.records.filter((record: AttendanceRecord) => record.displayDate === today || record.time.indexOf('今天') === 0);
     }
     if (this.recordFilter === 'week') {
       return this.records.filter((record: AttendanceRecord) => record.displayDate === '本周' || record.displayDate === '昨天');
     }
-    return this.records.filter((record: AttendanceRecord) => record.displayDate !== AttendanceService.dateKey() && record.displayDate !== '本周' && record.displayDate !== '昨天');
+    return this.records.filter((record: AttendanceRecord) => record.displayDate !== AttendanceService.dateKey(this.now()) && record.displayDate !== '本周' && record.displayDate !== '昨天');
   }
 
   private visibleRecords(): AttendanceRecord[] {
@@ -1657,6 +1690,43 @@ struct Index {
 
   private stats(): AttendanceStats {
     return AttendanceService.stats(this.records);
+  }
+
+  private now(): Date {
+    return this.demoSignMode ? this.demoNow() : new Date();
+  }
+
+  private demoNow(): Date {
+    const course = this.demoCourse();
+    const base = new Date();
+    const delta = (course.weekDay - base.getDay() + 7) % 7;
+    const result = new Date(base.getFullYear(), base.getMonth(), base.getDate() + delta);
+    const startMinutes = CourseService.toMinutes(course.startTime) + 5;
+    result.setHours(Math.floor(startMinutes / 60), startMinutes % 60, 0, 0);
+    return result;
+  }
+
+  private demoCourse(): Course {
+    const allCourses = CourseService.all();
+    const unsigned = allCourses.find((course: Course) => {
+      const date = this.demoDateForCourse(course);
+      return !AttendanceService.hasSigned(this.records, course.courseId, AttendanceService.dateKey(date));
+    });
+    return unsigned ? unsigned : allCourses[0];
+  }
+
+  private demoDateForCourse(course: Course): Date {
+    const base = new Date();
+    const delta = (course.weekDay - base.getDay() + 7) % 7;
+    const result = new Date(base.getFullYear(), base.getMonth(), base.getDate() + delta);
+    const startMinutes = CourseService.toMinutes(course.startTime) + 5;
+    result.setHours(Math.floor(startMinutes / 60), startMinutes % 60, 0, 0);
+    return result;
+  }
+
+  private demoCourseName(): string {
+    const course = this.demoCourse();
+    return `${CourseService.weekdayLabel(course.weekDay)} ${course.courseName} ${course.startTime}`;
   }
 
   private navIconName(tab: MainTab): IconName {
@@ -1686,7 +1756,7 @@ struct Index {
     if (!this.faceRegistered) {
       return '为确保后续课程能够顺利进行无感签到，请先完成初始人脸信息采集。';
     }
-    const course = CourseService.activeSignCourse(this.records);
+    const course = CourseService.activeSignCourse(this.records, this.now());
     return course ? `下一节课：${course.courseName}，${course.classroom}，${course.startTime} 开始。` : '今日无课程，可以查看历史签到记录。';
   }
 
@@ -1697,11 +1767,11 @@ struct Index {
     if (!this.faceRegistered) {
       return '开始人脸录入';
     }
-    return CourseService.activeSignCourse(this.records) ? '开始签到' : '当前不可签到';
+    return CourseService.activeSignCourse(this.records, this.now()) ? '开始签到' : '当前不可签到';
   }
 
   private courseSignState(course: Course): CourseSignState {
-    return AttendanceService.courseSignState(course, this.records);
+    return AttendanceService.courseSignState(course, this.records, this.now());
   }
 
   private hasCourseAt(day: number, section: number): boolean {
