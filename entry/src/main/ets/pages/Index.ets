@@ -1,0 +1,1550 @@
+import { common } from '@kit.AbilityKit';
+import { promptAction } from '@kit.ArkUI';
+import { SECTION_TIMES } from '../data/CourseData';
+import { ANONYMOUS_USER, AttendanceRecord, AttendanceStats, Course, CourseSignState, User } from '../models/FaceCheckModels';
+import { AccountService } from '../services/AccountService';
+import { AttendanceService } from '../services/AttendanceService';
+import { CourseService } from '../services/CourseService';
+import { FaceDemoService } from '../services/FaceDemoService';
+import { PreferenceStore } from '../services/PreferenceStore';
+
+type MainTab = 'home' | 'records' | 'profile' | 'settings';
+type FlowPage = 'main' | 'login' | 'enroll' | 'liveness' | 'recognition' | 'schedule' | 'privacy';
+type RecordFilter = 'today' | 'week' | 'earlier';
+type IconName = 'house' | 'calendar-check' | 'person' | 'gear' | 'bell' | 'book' | 'award' | 'shield' | 'box-arrow-right' | 'person-circle' | 'lock' | 'card' | 'chevron-right' | 'camera' | 'eye' | 'check-circle' | 'x-circle' | 'clock';
+
+const BLUE = '#0B67D1';
+const BLUE_SOFT = '#E7F1FF';
+const BG = '#F5F7FC';
+const CARD = '#FFFFFF';
+const TEXT = '#151922';
+const MUTED = '#697386';
+const LINE = '#E6EAF2';
+const GREEN = '#18B86B';
+const GREEN_SOFT = '#EAFBF2';
+const RED = '#F05252';
+const RED_SOFT = '#FFF0F0';
+const DARK_BG = '#101722';
+const DARK_CARD = '#182233';
+
+@Entry
+@Component
+struct Index {
+  private store: PreferenceStore = new PreferenceStore();
+
+  @State currentTab: MainTab = 'home';
+  @State flowPage: FlowPage = 'main';
+  @State user: User = ANONYMOUS_USER;
+  @State loggedIn: boolean = false;
+  @State currentStudentId: string = '';
+  @State faceRegistered: boolean = false;
+  @State darkMode: boolean = false;
+  @State records: AttendanceRecord[] = [];
+  @State recordFilter: RecordFilter = 'today';
+  @State showAllRecords: boolean = false;
+  @State loginStudentId: string = '202440011987';
+  @State loginPassword: string = '';
+  @State loginError: string = '';
+  @State flowMessage: string = '请正对摄像头，保持光线充足';
+  @State livenessAction: string = '请眨眼';
+  @State recognitionMessage: string = '等待采集当前人脸样本';
+  @State activeCourseId: string = '';
+
+  aboutToAppear(): void {
+    const context = getContext(this) as common.UIAbilityContext;
+    this.store.init(context).then(() => {
+      this.loggedIn = this.store.isLoggedIn();
+      this.currentStudentId = this.store.currentStudentId();
+      const savedUser = AccountService.userByStudentId(this.currentStudentId);
+      this.user = this.loggedIn && savedUser ? this.withFaceState(savedUser, this.store.isFaceRegistered(this.currentStudentId)) : ANONYMOUS_USER;
+      this.faceRegistered = this.loggedIn ? this.user.faceRegistered : false;
+      this.darkMode = this.store.isDarkMode();
+      this.records = this.loggedIn ? this.store.records(this.currentStudentId) : [];
+    });
+  }
+
+  build() {
+    Stack() {
+      if (this.flowPage === 'login') {
+        this.LoginPage()
+      } else if (this.flowPage === 'enroll') {
+        this.FaceEnrollPage()
+      } else if (this.flowPage === 'liveness') {
+        this.LivenessPage()
+      } else if (this.flowPage === 'recognition') {
+        this.RecognitionPage()
+      } else if (this.flowPage === 'schedule') {
+        this.SchedulePage()
+      } else if (this.flowPage === 'privacy') {
+        this.PrivacyPage()
+      } else {
+        this.MainShell()
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(this.pageBg())
+  }
+
+  @Builder
+  MainShell() {
+    Column() {
+      this.Header()
+      Scroll() {
+        Column({ space: 18 }) {
+          if (this.currentTab === 'home') {
+            this.HomePage()
+          } else if (this.currentTab === 'records') {
+            this.RecordsPage()
+          } else if (this.currentTab === 'profile') {
+            this.ProfilePage()
+          } else {
+            this.SettingsPage()
+          }
+        }
+        .width('100%')
+        .constraintSize({ maxWidth: 980 })
+        .padding({ left: 24, right: 24, top: 20, bottom: 120 })
+      }
+      .layoutWeight(1)
+      .width('100%')
+
+      this.BottomNavigation()
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  Header() {
+    Row() {
+      Row({ space: 12 }) {
+        this.DefaultAvatar(44)
+        Text('FaceCheck')
+          .fontSize(22)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(BLUE)
+      }
+
+      this.IconButton('bell', '通知', () => this.toast('暂无新消息'))
+    }
+    .width('100%')
+    .height(72)
+    .padding({ left: 30, right: 30 })
+    .justifyContent(FlexAlign.SpaceBetween)
+    .backgroundColor(this.surface())
+  }
+
+  @Builder
+  HomePage() {
+    Column({ space: 18 }) {
+      if (!this.loggedIn) {
+        this.LoginPromptCard()
+      } else {
+        this.UserSummaryCard()
+      }
+      this.HomeActionCard()
+      this.TodayCoursesCard()
+    }
+    .width('100%')
+  }
+
+  @Builder
+  LoginPromptCard() {
+    Row() {
+      Column({ space: 6 }) {
+        Text('未登录')
+          .fontSize(26)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.primaryText())
+        Text('登录后可同步课程、录入人脸并完成签到')
+          .fontSize(15)
+          .fontColor(this.secondaryText())
+      }
+      Button('立即登录')
+        .height(48)
+        .backgroundColor(BLUE)
+        .fontColor(Color.White)
+        .borderRadius(8)
+        .onClick(() => this.openLogin())
+    }
+    .width('100%')
+    .padding(24)
+    .justifyContent(FlexAlign.SpaceBetween)
+    .backgroundColor(this.surface())
+    .borderRadius(8)
+    .shadow(this.cardShadow())
+  }
+
+  @Builder
+  UserSummaryCard() {
+    Row() {
+      Row({ space: 18 }) {
+        this.DefaultAvatar(72)
+        Column({ space: 8 }) {
+          Text(this.user.academy)
+            .fontSize(14)
+            .fontColor(this.secondaryText())
+          Text(`${this.user.name}，你好`)
+            .fontSize(28)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.primaryText())
+          Row({ space: 10 }) {
+            this.Pill(this.user.studentId, BLUE, BLUE_SOFT)
+            this.Pill(this.user.className.indexOf('软件工程') >= 0 ? '软件工程' : '计算机科学', '#4B5F84', '#EEF2F8')
+          }
+        }
+      }
+      this.Pill(this.faceRegistered ? '身份已认证' : '待录入人脸', this.faceRegistered ? BLUE : RED, this.faceRegistered ? BLUE_SOFT : RED_SOFT)
+    }
+    .width('100%')
+    .padding(24)
+    .justifyContent(FlexAlign.SpaceBetween)
+    .backgroundColor(this.surface())
+    .borderRadius(8)
+    .shadow(this.cardShadow())
+  }
+
+  @Builder
+  HomeActionCard() {
+    Column({ space: 20 }) {
+      this.FaceOrbit(this.faceRegistered ? GREEN : BLUE)
+      Text(this.homeTitle())
+        .fontSize(24)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(this.primaryText())
+      Text(this.homeDescription())
+        .fontSize(16)
+        .fontColor(this.secondaryText())
+        .textAlign(TextAlign.Center)
+        .lineHeight(24)
+        .width('78%')
+
+      Button(this.homeButtonText())
+        .height(56)
+        .width('72%')
+        .backgroundColor(this.loggedIn ? BLUE : '#A6B0C2')
+        .fontColor(Color.White)
+        .borderRadius(8)
+        .onClick(() => this.handleHomeAction())
+
+      Row({ space: 18 }) {
+        Text('人脸数据仅加密存储于本地设备')
+          .fontSize(13)
+          .fontColor(this.secondaryText())
+        Text('符合校级安全标准')
+          .fontSize(13)
+          .fontColor(this.secondaryText())
+      }
+    }
+    .width('100%')
+    .padding({ top: 36, bottom: 32, left: 24, right: 24 })
+    .alignItems(HorizontalAlign.Center)
+    .backgroundColor(this.surface())
+    .borderRadius(8)
+    .shadow(this.cardShadow())
+  }
+
+  @Builder
+  TodayCoursesCard() {
+    Column({ space: 14 }) {
+      Row() {
+        Text('今日课程')
+          .fontSize(20)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.primaryText())
+        Text(this.todayCourses().length === 0 ? '今日无课程' : `${this.todayCourses().length} 门`)
+          .fontSize(14)
+          .fontColor(this.todayCourses().length === 0 ? MUTED : BLUE)
+      }
+      .width('100%')
+      .justifyContent(FlexAlign.SpaceBetween)
+
+      if (this.todayCourses().length === 0) {
+        this.EmptyState('今天暂无课程安排，可以查看我的课表。')
+      } else {
+        ForEach(this.todayCourses(), (course: Course) => {
+          this.TodayCourseRow(course)
+        }, (course: Course) => course.courseId)
+      }
+    }
+    .width('100%')
+    .padding(22)
+    .backgroundColor(this.surface())
+    .borderRadius(8)
+    .shadow(this.cardShadow())
+  }
+
+  @Builder
+  RecordsPage() {
+    Column({ space: 18 }) {
+      Column({ space: 6 }) {
+        Text('签到记录')
+          .fontSize(28)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.primaryText())
+        Text('查看你的签到历史和当前状态。')
+          .fontSize(15)
+          .fontColor(this.secondaryText())
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+
+      Row({ space: 12 }) {
+        this.FilterPill('today', '今日')
+        this.FilterPill('week', '本周')
+        this.FilterPill('earlier', '更早')
+      }
+      .width('100%')
+
+      this.RecordStatsCard()
+
+      Column({ space: 12 }) {
+        if (this.filteredRecords().length === 0) {
+          this.EmptyState('当前筛选下暂无签到记录。')
+        } else {
+          ForEach(this.visibleRecords(), (record: AttendanceRecord) => {
+            this.RecordCard(record)
+          }, (record: AttendanceRecord) => record.recordId)
+        }
+      }
+      .width('100%')
+
+      if (this.filteredRecords().length > 3) {
+        Button(this.showAllRecords ? '收起记录' : '加载更多记录')
+          .height(48)
+          .fontColor(BLUE)
+          .backgroundColor(BLUE_SOFT)
+          .borderRadius(8)
+          .onClick(() => {
+            this.showAllRecords = !this.showAllRecords;
+          })
+      }
+    }
+    .width('100%')
+  }
+
+  @Builder
+  RecordStatsCard() {
+    Row({ space: 16 }) {
+      this.StatCard('已到', `${this.stats().successCount}`, GREEN, GREEN_SOFT)
+      this.StatCard('缺勤', `${this.stats().failCount}`, RED, RED_SOFT)
+      this.StatCard('出勤率', this.stats().rateText, BLUE, BLUE_SOFT)
+    }
+    .width('100%')
+  }
+
+  @Builder
+  ProfilePage() {
+    Column({ space: 18 }) {
+      if (!this.loggedIn) {
+        this.ProfileLoggedOutCard()
+      } else {
+        this.ProfileHeroCard()
+        Row({ space: 16 }) {
+          this.StatCard('总签到次', `${this.stats().successCount}`, BLUE, BLUE_SOFT)
+          this.StatCard('总缺勤次', `${this.stats().failCount}`, RED, RED_SOFT)
+          this.StatCard('出勤率', this.stats().rateText, GREEN, GREEN_SOFT)
+        }
+        .width('100%')
+        this.ProfileMenu()
+        Button('退出登录')
+          .height(54)
+          .width('100%')
+          .fontColor(RED)
+          .backgroundColor(this.surface())
+          .border({ width: 1, color: '#FFD0D0' })
+          .borderRadius(8)
+          .onClick(() => {
+            this.logout();
+          })
+      }
+    }
+    .width('100%')
+  }
+
+  @Builder
+  ProfileHeroCard() {
+    Row({ space: 20 }) {
+      this.DefaultAvatar(96)
+      Column({ space: 8 }) {
+        Text(this.user.name)
+          .fontSize(30)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.primaryText())
+        Text(this.user.studentId)
+          .fontSize(16)
+          .fontColor(this.secondaryText())
+        Row({ space: 10 }) {
+          this.Pill('计算机科学', '#4B5F84', '#EEF2F8')
+          this.Pill('大二', BLUE, BLUE_SOFT)
+        }
+      }
+    }
+    .width('100%')
+    .padding(26)
+    .backgroundColor(this.surface())
+    .borderRadius(8)
+    .shadow(this.cardShadow())
+  }
+
+  @Builder
+  ProfileLoggedOutCard() {
+    Column({ space: 18 }) {
+      this.DefaultAvatar(84)
+      Text('未登录')
+        .fontSize(28)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(this.primaryText())
+      Text('登录后可查看个人资料、出勤统计、我的课表和隐私设置。')
+        .fontSize(16)
+        .fontColor(this.secondaryText())
+        .textAlign(TextAlign.Center)
+        .lineHeight(24)
+      Button('立即登录')
+        .height(52)
+        .width(220)
+        .backgroundColor(BLUE)
+        .fontColor(Color.White)
+        .borderRadius(8)
+        .onClick(() => this.openLogin())
+    }
+    .width('100%')
+    .padding(34)
+    .alignItems(HorizontalAlign.Center)
+    .backgroundColor(this.surface())
+    .borderRadius(8)
+    .shadow(this.cardShadow())
+  }
+
+
+  @Builder
+  ProfileMenu() {
+    Column() {
+      this.MenuRow('book', '我的课表', '查看本学期课程', 'schedule')
+      Divider().color(LINE)
+      this.MenuRow('award', '我的勋章', '连续签到与出勤成就', 'badge')
+      Divider().color(LINE)
+      this.MenuRow('shield', '隐私政策', '了解人脸数据本地存储策略', 'privacy')
+    }
+    .width('100%')
+    .backgroundColor(this.surface())
+    .borderRadius(8)
+    .shadow(this.cardShadow())
+  }
+
+  @Builder
+  SettingsPage() {
+    Column({ space: 18 }) {
+      Row() {
+        Row({ space: 14 }) {
+          this.DefaultAvatar(56)
+          Column({ space: 4 }) {
+            Text(this.loggedIn ? this.user.name : '未登录')
+              .fontSize(22)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.primaryText())
+            Text(this.loggedIn ? '账号与本地数据已启用' : '登录以同步数据')
+              .fontSize(14)
+              .fontColor(this.secondaryText())
+          }
+        }
+        Button(this.loggedIn ? '已登录' : '立即登录')
+          .height(44)
+          .backgroundColor(this.loggedIn ? BLUE_SOFT : BLUE)
+          .fontColor(this.loggedIn ? BLUE : Color.White)
+          .borderRadius(8)
+          .enabled(!this.loggedIn)
+          .onClick(() => this.openLogin())
+      }
+      .width('100%')
+      .padding(22)
+      .justifyContent(FlexAlign.SpaceBetween)
+      .backgroundColor(this.surface())
+      .borderRadius(8)
+      .shadow(this.cardShadow())
+
+      Column({ space: 12 }) {
+        Text('系统设置')
+          .fontSize(16)
+          .fontColor(this.secondaryText())
+          .width('100%')
+        this.SettingsRow('bell', '通知管理', '课程开始前提醒', false)
+        this.SettingsToggleRow()
+      }
+      .width('100%')
+
+      Column({ space: 12 }) {
+        Text('关于我们')
+          .fontSize(16)
+          .fontColor(this.secondaryText())
+          .width('100%')
+        this.SettingsRow('check-circle', '版本更新', 'v2.1.0', false)
+        this.SettingsRow('person', '反馈建议', '联系校园 IT 支持', false)
+      }
+      .width('100%')
+
+      Button('退出登录')
+        .height(54)
+        .width('100%')
+        .fontColor(RED)
+        .backgroundColor(this.surface())
+        .border({ width: 1, color: '#FFD0D0' })
+        .borderRadius(8)
+        .onClick(() => {
+          this.logout();
+        })
+    }
+    .width('100%')
+  }
+
+  @Builder
+  LoginPage() {
+    Column() {
+      this.AuthHeader()
+      Column({ space: 22 }) {
+        Column({ space: 8 }) {
+          Text('欢迎回来')
+            .fontSize(24)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.primaryText())
+          Text('请登录以继续使用校园面部识别系统')
+            .fontSize(16)
+            .fontColor(this.secondaryText())
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+
+        this.InputBlock('card', '学号', '请输入您的学号', this.loginStudentId, false)
+        this.InputBlock('lock', '密码', '请输入密码', this.loginPassword, true)
+
+        if (this.loginError.length > 0) {
+          Text(this.loginError)
+            .fontSize(14)
+            .fontColor(RED)
+            .width('100%')
+        }
+
+        Button('登录')
+          .height(56)
+          .width('100%')
+          .fontSize(20)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(Color.White)
+          .backgroundColor(BLUE)
+          .borderRadius(8)
+          .onClick(() => {
+            this.login();
+          })
+
+        Divider().color(LINE)
+        Text('遇到问题？联系校园 IT 支持')
+          .fontSize(15)
+          .fontColor(BLUE)
+      }
+      .width('52%')
+      .constraintSize({ minWidth: 340, maxWidth: 640 })
+      .padding(34)
+      .backgroundColor(this.surface())
+      .borderRadius(8)
+      .shadow(this.cardShadow())
+    }
+    .width('100%')
+    .height('100%')
+    .justifyContent(FlexAlign.Start)
+    .alignItems(HorizontalAlign.Center)
+    .backgroundColor(this.pageBg())
+  }
+
+  @Builder
+  FaceEnrollPage() {
+    this.ImmersiveFacePage('人脸录入', this.flowMessage, '开始采集人脸数据', 'enroll', false)
+  }
+
+  @Builder
+  LivenessPage() {
+    this.ImmersiveFacePage('活体检测', `当前动作：${this.livenessAction}`, '模拟检测通过', 'liveness', true)
+  }
+
+  @Builder
+  RecognitionPage() {
+    this.ImmersiveFacePage('上课识别', this.recognitionMessage, '完成人脸比对', 'recognition', true)
+  }
+
+  @Builder
+  ImmersiveFacePage(title: string, message: string, buttonText: string, stage: FlowPage, closeShot: boolean) {
+    Stack() {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(DARK_BG)
+
+      Column() {
+        Row() {
+          Text('返回')
+            .fontSize(15)
+            .fontColor(Color.White)
+            .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+            .backgroundColor('#304056')
+            .borderRadius(8)
+            .onClick(() => this.flowPage = 'main')
+          Text('FaceCheck')
+            .fontSize(22)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(Color.White)
+      this.DefaultAvatar(44)
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.SpaceBetween)
+        .padding({ left: 24, right: 24, top: 20 })
+
+        Blank()
+
+        Column({ space: 24 }) {
+          Text(title)
+            .fontSize(30)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(Color.White)
+
+          Stack() {
+            Column()
+              .width(closeShot ? 300 : 420)
+              .height(closeShot ? 420 : 420)
+              .borderRadius(closeShot ? 150 : 8)
+              .backgroundColor('#24314A')
+              .border({ width: 2, color: '#2D89FF' })
+            Column()
+              .width(closeShot ? 230 : 330)
+              .height(closeShot ? 310 : 280)
+              .borderRadius(closeShot ? 120 : 8)
+              .border({ width: 3, color: '#0D77FF' })
+            Text('FACE')
+              .fontSize(42)
+              .fontWeight(FontWeight.Bold)
+              .fontColor('#7EAFFF')
+          }
+
+          Text(message)
+            .fontSize(18)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(Color.White)
+            .padding({ left: 22, right: 22, top: 12, bottom: 12 })
+            .backgroundColor('#25354D')
+            .borderRadius(8)
+
+          Button(buttonText)
+            .height(54)
+            .width(260)
+            .fontColor(Color.White)
+            .backgroundColor(BLUE)
+            .borderRadius(8)
+            .onClick(() => this.handleFaceStageAction(stage))
+        }
+        .alignItems(HorizontalAlign.Center)
+
+        Blank()
+
+        Text('Demo 模式：当前页面为视觉流程模拟，后续可替换为华为 Core Vision API')
+          .fontSize(13)
+          .fontColor('#B8C4D8')
+          .margin({ bottom: 28 })
+      }
+      .width('100%')
+      .height('100%')
+    }
+  }
+
+  @Builder
+  SchedulePage() {
+    Column() {
+      this.AuthHeader()
+      Scroll() {
+        Column({ space: 16 }) {
+          this.SectionTitle('我的课表', '2025-2026 学年第 1 学期')
+          this.ScheduleTable()
+          this.SectionTitle('课程列表', '手机窄屏可优先查看此列表')
+          ForEach(CourseService.all(), (course: Course) => {
+            this.CourseRow(course)
+          }, (course: Course) => course.courseId)
+        }
+        .width('100%')
+        .constraintSize({ maxWidth: 1040 })
+        .padding({ left: 24, right: 24, top: 20, bottom: 40 })
+      }
+      .layoutWeight(1)
+    }
+    .width('100%')
+    .height('100%')
+    .alignItems(HorizontalAlign.Center)
+    .backgroundColor(this.pageBg())
+  }
+
+  @Builder
+  PrivacyPage() {
+    Column() {
+      this.AuthHeader()
+      Column({ space: 18 }) {
+        Text('隐私政策')
+          .fontSize(28)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.primaryText())
+          .width('100%')
+        Text('FaceCheck v1 Demo 仅在本地设备保存登录状态、人脸录入状态和签到记录。Demo 模式不会上传人脸图像，不会启用真实摄像头，也不会调用云端识别服务。后续接入真实人脸 API 时，应继续遵守最小化采集、加密存储、明确授权和可撤回原则。')
+          .fontSize(17)
+          .fontColor(this.secondaryText())
+          .lineHeight(28)
+          .width('100%')
+      }
+      .width('70%')
+      .constraintSize({ minWidth: 340, maxWidth: 760 })
+      .padding(30)
+      .backgroundColor(this.surface())
+      .borderRadius(8)
+      .shadow(this.cardShadow())
+    }
+    .width('100%')
+    .height('100%')
+    .alignItems(HorizontalAlign.Center)
+    .backgroundColor(this.pageBg())
+  }
+
+  @Builder
+  AuthHeader() {
+    Row() {
+      Text('返回')
+        .fontSize(16)
+        .fontColor(this.primaryText())
+        .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+        .backgroundColor(this.surfaceAlt())
+        .borderRadius(8)
+        .onClick(() => this.flowPage = 'main')
+      Text('FaceCheck')
+        .fontSize(28)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(BLUE)
+      this.DefaultAvatar(48)
+    }
+    .width('100%')
+    .height(92)
+    .padding({ left: 26, right: 26 })
+    .justifyContent(FlexAlign.SpaceBetween)
+  }
+
+  @Builder
+  BottomNavigation() {
+    Row() {
+      this.NavItem('home', '首页')
+      this.NavItem('records', '记录')
+      this.NavItem('profile', '个人')
+      this.NavItem('settings', '设置')
+    }
+    .width('100%')
+    .height(82)
+    .padding({ left: 22, right: 22, top: 10, bottom: 10 })
+    .justifyContent(FlexAlign.Center)
+    .backgroundColor(this.surface())
+  }
+
+  @Builder
+  NavItem(tab: MainTab, label: string) {
+    Column({ space: 6 }) {
+      this.IconBox(this.navIconName(tab), 30, 22, this.currentTab === tab ? '#FFFFFF' : this.secondaryText())
+      Text(label)
+        .fontSize(14)
+        .fontColor(this.currentTab === tab ? Color.White : this.primaryText())
+    }
+    .width(120)
+    .height(58)
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+    .borderRadius(8)
+    .backgroundColor(this.currentTab === tab ? BLUE : this.surface())
+    .onClick(() => {
+      this.currentTab = tab;
+      this.showAllRecords = false;
+    })
+  }
+
+  @Builder
+  AppIcon(name: IconName, size: number, color: string) {
+    Stack({ alignContent: Alignment.Center }) {
+      Shape() {
+        Path({ width: 16, height: 16, commands: this.iconCommands(name) })
+      }
+      .viewPort({ x: 0, y: 0, width: 16, height: 16 })
+      .width(size)
+      .height(size)
+      .fill(color)
+      .stroke(color)
+    }
+    .width(size)
+    .height(size)
+  }
+
+  @Builder
+  IconBox(name: IconName, boxSize: number, iconSize: number, color: string) {
+    Stack({ alignContent: Alignment.Center }) {
+      this.AppIcon(name, iconSize, color)
+    }
+    .width(boxSize)
+    .height(boxSize)
+  }
+
+  @Builder
+  IconButton(name: IconName, label: string, action: () => void) {
+    Row({ space: 8 }) {
+      this.IconBox(name, 24, 18, MUTED)
+      Text(label)
+        .fontSize(14)
+        .fontColor(MUTED)
+    }
+    .height(44)
+    .padding({ left: 14, right: 14 })
+    .borderRadius(8)
+    .backgroundColor(this.surfaceAlt())
+    .onClick(action)
+  }
+
+  @Builder
+  DefaultAvatar(size: number) {
+    Stack() {
+      Column()
+        .width(size)
+        .height(size)
+        .borderRadius(size / 2)
+        .backgroundColor(BLUE_SOFT)
+        .border({ width: 1, color: '#D6E6FF' })
+      this.IconBox('person-circle', size, Math.max(18, Math.floor(size * 0.58)), BLUE)
+    }
+      .width(size)
+      .height(size)
+  }
+
+  @Builder
+  SectionTitle(title: string, description: string) {
+    Column({ space: 4 }) {
+      Text(title)
+        .fontSize(24)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(this.primaryText())
+      Text(description)
+        .fontSize(14)
+        .fontColor(this.secondaryText())
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  FaceOrbit(color: string) {
+    Stack() {
+      Column()
+        .width(150)
+        .height(150)
+        .borderRadius(75)
+        .backgroundColor(color === GREEN ? GREEN_SOFT : BLUE_SOFT)
+        .border({ width: 2, color })
+      Text('FACE')
+        .fontSize(22)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(color)
+    }
+  }
+
+  @Builder
+  Pill(label: string, color: string, bg: string) {
+    Text(label)
+      .fontSize(14)
+      .fontWeight(FontWeight.Medium)
+      .fontColor(color)
+      .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+      .backgroundColor(bg)
+      .borderRadius(8)
+  }
+
+  @Builder
+  CourseRow(course: Course) {
+    Row({ space: 14 }) {
+      this.IconBox(course.type === 'lab' ? 'camera' : course.type === 'practice' ? 'award' : 'book', 32, 22, BLUE)
+      Column({ space: 6 }) {
+        Text(course.courseName)
+          .fontSize(18)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.primaryText())
+        Text(`${CourseService.weekdayLabel(course.weekDay)} ${course.section}  ${course.startTime}-${course.endTime}`)
+          .fontSize(14)
+          .fontColor(this.secondaryText())
+        Text(`${course.classroom} · ${course.teacher} · ${course.weekRange}`)
+          .fontSize(14)
+          .fontColor(this.secondaryText())
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+      this.Pill(course.type === 'lab' ? '实验' : course.type === 'practice' ? '实践' : '理论', course.type === 'lab' ? BLUE : GREEN, course.type === 'lab' ? BLUE_SOFT : GREEN_SOFT)
+    }
+    .width('100%')
+    .padding(16)
+    .backgroundColor(this.surfaceAlt())
+    .borderRadius(8)
+  }
+
+  @Builder
+  TodayCourseRow(course: Course) {
+    Row({ space: 14 }) {
+      this.IconBox(course.type === 'lab' ? 'camera' : course.type === 'practice' ? 'award' : 'book', 32, 22, BLUE)
+      Column({ space: 6 }) {
+        Text(course.courseName)
+          .fontSize(18)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.primaryText())
+        Text(`${course.startTime}-${course.endTime}  ${course.classroom} · ${course.teacher}`)
+          .fontSize(14)
+          .fontColor(this.secondaryText())
+        Text(this.courseSignState(course).hint)
+          .fontSize(13)
+          .fontColor(this.courseSignState(course).color)
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+      this.SignStatusButton(course)
+    }
+    .width('100%')
+    .padding(16)
+    .backgroundColor(this.surfaceAlt())
+    .borderRadius(8)
+  }
+
+  @Builder
+  SignStatusButton(course: Course) {
+    Text(this.courseSignState(course).label)
+      .fontSize(14)
+      .fontWeight(FontWeight.Medium)
+      .fontColor(this.courseSignState(course).color)
+      .textAlign(TextAlign.Center)
+      .width(104)
+      .height(40)
+      .borderRadius(8)
+      .backgroundColor(this.courseSignState(course).background)
+      .onClick(() => this.handleCourseSignAction(course))
+  }
+
+  @Builder
+  ScheduleTable() {
+    Column() {
+      Row() {
+        this.ScheduleHeaderCell('节次')
+        ForEach([1, 2, 3, 4, 5, 6, 0], (day: number) => {
+          this.ScheduleHeaderCell(CourseService.weekdayLabel(day))
+        }, (day: number) => `${day}`)
+      }
+      .width('100%')
+      ForEach([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], (section: number) => {
+        Row() {
+          this.ScheduleTimeCell(section)
+          ForEach([1, 2, 3, 4, 5, 6, 0], (day: number) => {
+            this.ScheduleCourseCell(day, section)
+          }, (day: number) => `${day}-${section}`)
+        }
+        .width('100%')
+      }, (section: number) => `${section}`)
+    }
+    .width('100%')
+    .backgroundColor(this.surface())
+    .borderRadius(8)
+    .shadow(this.cardShadow())
+  }
+
+  @Builder
+  ScheduleHeaderCell(label: string) {
+    Text(label)
+      .fontSize(13)
+      .fontWeight(FontWeight.Bold)
+      .fontColor(this.primaryText())
+      .textAlign(TextAlign.Center)
+      .height(42)
+      .layoutWeight(1)
+      .backgroundColor(this.surfaceAlt())
+  }
+
+  @Builder
+  ScheduleTimeCell(section: number) {
+    Column({ space: 3 }) {
+      Text(`${section}`)
+        .fontSize(15)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(this.primaryText())
+      Text(SECTION_TIMES[section])
+        .fontSize(10)
+        .fontColor(this.secondaryText())
+        .textAlign(TextAlign.Center)
+    }
+    .height(72)
+    .layoutWeight(1)
+    .justifyContent(FlexAlign.Center)
+    .backgroundColor(this.surfaceAlt())
+  }
+
+  @Builder
+  ScheduleCourseCell(day: number, section: number) {
+    Column({ space: 3 }) {
+      if (this.hasCourseAt(day, section)) {
+        Text(this.courseAtName(day, section))
+          .fontSize(11)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(BLUE)
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(this.courseAtRoom(day, section))
+          .fontSize(10)
+          .fontColor(this.secondaryText())
+      } else {
+        Text('')
+      }
+    }
+    .height(72)
+    .layoutWeight(1)
+    .padding(4)
+    .justifyContent(FlexAlign.Center)
+    .backgroundColor(this.hasCourseAt(day, section) ? BLUE_SOFT : this.surface())
+  }
+
+  @Builder
+  RecordCard(record: AttendanceRecord) {
+    Row({ space: 14 }) {
+      Text(record.status === 'success' ? 'OK' : 'NO')
+        .fontSize(14)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(record.status === 'success' ? GREEN : RED)
+        .textAlign(TextAlign.Center)
+        .width(46)
+        .height(46)
+        .borderRadius(23)
+        .backgroundColor(record.status === 'success' ? GREEN_SOFT : RED_SOFT)
+      Column({ space: 6 }) {
+        Text(record.courseName)
+          .fontSize(18)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.primaryText())
+        Text(`${record.time}  ${record.classroom}`)
+          .fontSize(14)
+          .fontColor(this.secondaryText())
+        if (record.status === 'fail') {
+          Text(record.message)
+            .fontSize(13)
+            .fontColor(RED)
+        }
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+      this.Pill(record.status === 'success' ? '成功' : '失败', record.status === 'success' ? GREEN : RED, record.status === 'success' ? GREEN_SOFT : RED_SOFT)
+    }
+    .width('100%')
+    .padding(16)
+    .backgroundColor(this.surface())
+    .borderRadius(8)
+    .border({ width: 1, color: record.status === 'success' ? LINE : '#FFD0D0' })
+  }
+
+  @Builder
+  StatCard(title: string, value: string, color: string, bg: string) {
+    Column({ space: 8 }) {
+      Text(title)
+        .fontSize(14)
+        .fontColor(this.secondaryText())
+      Text(value)
+        .fontSize(28)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(color)
+    }
+    .layoutWeight(1)
+    .height(112)
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+    .backgroundColor(this.surface())
+    .border({ width: 1, color: bg })
+    .borderRadius(8)
+    .shadow(this.cardShadow())
+  }
+
+  @Builder
+  FilterPill(filter: RecordFilter, label: string) {
+    Text(label)
+      .fontSize(15)
+      .fontWeight(FontWeight.Medium)
+      .fontColor(this.recordFilter === filter ? Color.White : this.primaryText())
+      .padding({ left: 18, right: 18, top: 10, bottom: 10 })
+      .backgroundColor(this.recordFilter === filter ? BLUE : this.surface())
+      .borderRadius(8)
+      .onClick(() => {
+        this.recordFilter = filter;
+        this.showAllRecords = false;
+      })
+  }
+
+  @Builder
+  MenuRow(icon: IconName, title: string, description: string, target: string) {
+    Row({ space: 14 }) {
+      this.IconBox(icon, 34, 22, BLUE)
+      Column({ space: 4 }) {
+        Text(title)
+          .fontSize(18)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.primaryText())
+        Text(description)
+          .fontSize(13)
+          .fontColor(this.secondaryText())
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+      Text('查看')
+        .fontSize(14)
+        .fontColor(BLUE)
+        .width(42)
+        .textAlign(TextAlign.End)
+    }
+    .width('100%')
+    .padding(18)
+    .justifyContent(FlexAlign.SpaceBetween)
+    .onClick(() => this.openProfileTarget(target))
+  }
+
+  @Builder
+  SettingsRow(icon: IconName, title: string, description: string, disabled: boolean) {
+    Row({ space: 14 }) {
+      this.IconBox(icon, 34, 22, BLUE)
+      Column({ space: 4 }) {
+        Text(title)
+          .fontSize(17)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.primaryText())
+        Text(description)
+          .fontSize(13)
+          .fontColor(this.secondaryText())
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+      Text(disabled ? '不可用' : '进入')
+        .fontSize(14)
+        .fontColor(disabled ? MUTED : BLUE)
+        .width(58)
+        .textAlign(TextAlign.End)
+    }
+    .width('100%')
+    .padding(18)
+    .justifyContent(FlexAlign.SpaceBetween)
+    .backgroundColor(this.surface())
+    .borderRadius(8)
+    .shadow(this.cardShadow())
+    .onClick(() => this.toast(`${title}将在后续版本开放`))
+  }
+
+  @Builder
+  SettingsToggleRow() {
+    Row({ space: 14 }) {
+      this.IconBox('gear', 34, 22, BLUE)
+      Column({ space: 4 }) {
+        Text('深色模式')
+          .fontSize(17)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.primaryText())
+        Text('切换演示主题')
+          .fontSize(13)
+          .fontColor(this.secondaryText())
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+      Toggle({ type: ToggleType.Switch, isOn: this.darkMode })
+        .selectedColor(BLUE)
+        .onChange((isOn: boolean) => {
+          this.darkMode = isOn;
+          this.store.setDarkMode(isOn);
+        })
+    }
+    .width('100%')
+    .padding(18)
+    .justifyContent(FlexAlign.SpaceBetween)
+    .backgroundColor(this.surface())
+    .borderRadius(8)
+    .shadow(this.cardShadow())
+  }
+
+  @Builder
+  InputBlock(icon: IconName, label: string, placeholder: string, value: string, password: boolean) {
+    Column({ space: 8 }) {
+      Text(label)
+        .fontSize(16)
+        .fontColor(this.primaryText())
+        .width('100%')
+      Row({ space: 10 }) {
+        this.IconBox(icon, 28, 20, this.secondaryText())
+        TextInput({ placeholder, text: value })
+          .height(56)
+          .fontSize(16)
+          .backgroundColor(Color.Transparent)
+          .layoutWeight(1)
+          .type(password ? InputType.Password : InputType.Normal)
+          .onChange((input: string) => {
+            if (password) {
+              this.loginPassword = input;
+            } else {
+              this.loginStudentId = input;
+            }
+            this.loginError = '';
+          })
+      }
+      .height(56)
+      .padding({ left: 14, right: 14 })
+      .backgroundColor(this.surfaceAlt())
+      .borderRadius(8)
+    }
+    .width('100%')
+  }
+
+  @Builder
+  EmptyState(text: string) {
+    Text(text)
+      .fontSize(15)
+      .fontColor(this.secondaryText())
+      .textAlign(TextAlign.Center)
+      .width('100%')
+      .padding(24)
+      .backgroundColor(this.surfaceAlt())
+      .borderRadius(8)
+  }
+
+  private async login(): Promise<void> {
+    if (this.loginStudentId.trim().length === 0 || this.loginPassword.trim().length === 0) {
+      this.loginError = '学号或密码不能为空';
+      return;
+    }
+    const account = AccountService.login(this.loginStudentId.trim(), this.loginPassword.trim());
+    if (!account) {
+      this.loginError = '学号或密码错误';
+      return;
+    }
+    this.loggedIn = true;
+    this.currentStudentId = account.studentId;
+    this.faceRegistered = this.store.isFaceRegistered(account.studentId);
+    this.user = this.withFaceState(account.user, this.faceRegistered);
+    this.records = this.store.records(account.studentId);
+    await this.store.setLoggedIn(true);
+    await this.store.setCurrentStudentId(account.studentId);
+    this.flowPage = 'main';
+    this.currentTab = 'home';
+    this.toast('登录成功');
+  }
+
+  private openLogin(): void {
+    this.loginError = '';
+    this.flowPage = 'login';
+  }
+
+  private async logout(): Promise<void> {
+    this.loggedIn = false;
+    this.currentStudentId = '';
+    this.faceRegistered = false;
+    this.records = [];
+    this.user = ANONYMOUS_USER;
+    await this.store.resetSession();
+    this.currentTab = 'home';
+    this.flowPage = 'main';
+    this.toast('已退出登录');
+  }
+
+  private handleHomeAction(): void {
+    if (!this.loggedIn) {
+      this.openLogin();
+      return;
+    }
+    if (!this.faceRegistered) {
+      this.flowMessage = '请正对摄像头，保持光线充足';
+      this.flowPage = 'enroll';
+      return;
+    }
+    const course = CourseService.activeSignCourse(this.records);
+    if (!course) {
+      this.toast(this.todayCourses().length === 0 ? '今日无课程' : '当前不在签到时间内');
+      return;
+    }
+    this.activeCourseId = course.courseId;
+    this.livenessAction = '请眨眼';
+    this.flowPage = 'liveness';
+  }
+
+  private handleCourseSignAction(course: Course): void {
+    const state = this.courseSignState(course);
+    if (state.status === 'signed') {
+      this.toast('今日该课程已签到');
+      return;
+    }
+    if (!state.canSign) {
+      this.toast(state.hint);
+      return;
+    }
+    if (!this.loggedIn) {
+      this.openLogin();
+      return;
+    }
+    if (!this.faceRegistered) {
+      this.flowMessage = '请正对摄像头，保持光线充足';
+      this.flowPage = 'enroll';
+      return;
+    }
+    this.activeCourseId = course.courseId;
+    this.livenessAction = '请眨眼';
+    this.flowPage = 'liveness';
+  }
+
+  private async finishEnroll(): Promise<void> {
+    const result = FaceDemoService.enroll();
+    this.flowMessage = result.message;
+    if (result.success) {
+      this.faceRegistered = true;
+      await this.store.setFaceRegistered(this.currentStudentId, true);
+      this.user = this.withFaceState(this.user, true);
+      this.flowPage = 'main';
+      this.toast('人脸录入成功');
+    }
+  }
+
+  private handleFaceStageAction(stage: FlowPage): void {
+    if (stage === 'enroll') {
+      this.finishEnroll();
+    } else if (stage === 'liveness') {
+      this.finishLiveness();
+    } else if (stage === 'recognition') {
+      this.finishRecognition();
+    }
+  }
+
+  private openProfileTarget(target: string): void {
+    if (target === 'schedule') {
+      this.flowPage = 'schedule';
+    } else if (target === 'privacy') {
+      this.flowPage = 'privacy';
+    } else {
+      this.toast('勋章页将在后续版本开放');
+    }
+  }
+
+  private finishLiveness(): void {
+    const result = FaceDemoService.liveness();
+    if (result.success) {
+      this.recognitionMessage = result.message;
+      this.flowPage = 'recognition';
+    } else {
+      this.toast('动作未完成，请重试');
+    }
+  }
+
+  private async finishRecognition(): Promise<void> {
+    const result = FaceDemoService.compare();
+    if (!result.success) {
+      this.recognitionMessage = '人脸匹配失败，请重新识别';
+      return;
+    }
+    const course = this.activeCourseId.length > 0 ? CourseService.courseById(this.activeCourseId) : CourseService.activeSignCourse(this.records);
+    if (!course) {
+      this.toast('当前不在签到时间内');
+      this.flowPage = 'main';
+      return;
+    }
+    if (AttendanceService.hasSigned(this.records, course.courseId, AttendanceService.dateKey())) {
+      this.toast('今日该课程已签到');
+      this.flowPage = 'main';
+      return;
+    }
+    const record = AttendanceService.createSuccessRecord(this.user.userId, course);
+    this.records = [record, ...this.records];
+    await this.store.saveRecords(this.currentStudentId, this.records);
+    this.activeCourseId = '';
+    this.flowPage = 'main';
+    this.currentTab = 'home';
+    this.toast('签到成功');
+  }
+
+  private withFaceState(user: User, faceRegistered: boolean): User {
+    return {
+      userId: user.userId,
+      name: user.name,
+      studentId: user.studentId,
+      className: user.className,
+      academy: user.academy,
+      faceRegistered
+    };
+  }
+
+  private todayCourses(): Course[] {
+    return CourseService.today();
+  }
+
+  private filteredRecords(): AttendanceRecord[] {
+    if (this.recordFilter === 'today') {
+      const today = AttendanceService.dateKey();
+      return this.records.filter((record: AttendanceRecord) => record.displayDate === today || record.time.indexOf('今天') === 0);
+    }
+    if (this.recordFilter === 'week') {
+      return this.records.filter((record: AttendanceRecord) => record.displayDate === '本周' || record.displayDate === '昨天');
+    }
+    return this.records.filter((record: AttendanceRecord) => record.displayDate !== AttendanceService.dateKey() && record.displayDate !== '本周' && record.displayDate !== '昨天');
+  }
+
+  private visibleRecords(): AttendanceRecord[] {
+    const filtered = this.filteredRecords();
+    return this.showAllRecords ? filtered : filtered.slice(0, 3);
+  }
+
+  private stats(): AttendanceStats {
+    return AttendanceService.stats(this.records);
+  }
+
+  private navIconName(tab: MainTab): IconName {
+    if (tab === 'home') {
+      return 'house';
+    }
+    if (tab === 'records') {
+      return 'calendar-check';
+    }
+    if (tab === 'profile') {
+      return 'person';
+    }
+    return 'gear';
+  }
+
+  private homeTitle(): string {
+    if (!this.loggedIn) {
+      return '请先完成登录';
+    }
+    return this.faceRegistered ? '准备上课识别' : '当前状态：尚未录入人脸';
+  }
+
+  private homeDescription(): string {
+    if (!this.loggedIn) {
+      return '登录后即可查看课表、录入人脸并完成课堂签到。';
+    }
+    if (!this.faceRegistered) {
+      return '为确保后续课程能够顺利进行无感签到，请先完成初始人脸信息采集。';
+    }
+    const course = CourseService.activeSignCourse(this.records);
+    return course ? `下一节课：${course.courseName}，${course.classroom}，${course.startTime} 开始。` : '今日无课程，可以查看历史签到记录。';
+  }
+
+  private homeButtonText(): string {
+    if (!this.loggedIn) {
+      return '立即登录';
+    }
+    if (!this.faceRegistered) {
+      return '开始人脸录入';
+    }
+    return CourseService.activeSignCourse(this.records) ? '开始签到' : '当前不可签到';
+  }
+
+  private courseSignState(course: Course): CourseSignState {
+    return AttendanceService.courseSignState(course, this.records);
+  }
+
+  private hasCourseAt(day: number, section: number): boolean {
+    return CourseService.all().some((course: Course) => course.weekDay === day && course.sectionStart === section);
+  }
+
+  private courseAtName(day: number, section: number): string {
+    const course = CourseService.all().find((item: Course) => item.weekDay === day && item.sectionStart === section);
+    return course ? course.courseName : '';
+  }
+
+  private courseAtRoom(day: number, section: number): string {
+    const course = CourseService.all().find((item: Course) => item.weekDay === day && item.sectionStart === section);
+    return course ? course.classroom : '';
+  }
+
+  private iconCommands(name: IconName): string {
+    if (name === 'house') {
+      return 'M8.354 1.146a.5.5 0 0 0-.708 0l-6 6A.5.5 0 0 0 2 8h1v6.5A1.5 1.5 0 0 0 4.5 16h7a1.5 1.5 0 0 0 1.5-1.5V8h1a.5.5 0 0 0 .354-.854zM13 7.293V14.5a.5.5 0 0 1-.5.5h-7a.5.5 0 0 1-.5-.5V7.293l4-4z';
+    }
+    if (name === 'calendar-check') {
+      return 'M10.854 7.146a.5.5 0 0 1 0 .708l-3 3a.5.5 0 0 1-.708 0l-1.5-1.5a.5.5 0 1 1 .708-.708L7.5 9.793l2.646-2.647a.5.5 0 0 1 .708 0M3.5 0a.5.5 0 0 1 .5.5V1h8V.5a.5.5 0 0 1 1 0V1h1a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2h1V.5a.5.5 0 0 1 .5-.5M1 4v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V4z';
+    }
+    if (name === 'person') {
+      return 'M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6m2-3a2 2 0 1 1-4 0 2 2 0 0 1 4 0m4 8c0 1-1 1-1 1H3s-1 0-1-1 1-4 6-4 6 3 6 4m-1-.004c-.001-.246-.154-.986-.832-1.664C11.516 10.68 10.289 10 8 10s-3.516.68-4.168 1.332c-.678.678-.83 1.418-.832 1.664z';
+    }
+    if (name === 'gear') {
+      return 'M8 4.754a3.246 3.246 0 1 0 0 6.492 3.246 3.246 0 0 0 0-6.492M5.754 8a2.246 2.246 0 1 1 4.492 0 2.246 2.246 0 0 1-4.492 0M9.796 1.343c-.527-1.79-3.065-1.79-3.592 0l-.094.319a.873.873 0 0 1-1.255.52l-.292-.16c-1.64-.892-3.433.902-2.54 2.541l.159.292a.873.873 0 0 1-.52 1.255l-.319.094c-1.79.527-1.79 3.065 0 3.592l.319.094a.873.873 0 0 1 .52 1.255l-.16.292c-.892 1.64.902 3.433 2.541 2.54l.292-.159a.873.873 0 0 1 1.255.52l.094.319c.527 1.79 3.065 1.79 3.592 0l.094-.319a.873.873 0 0 1 1.255-.52l.292.16c1.64.893 3.434-.902 2.54-2.541l-.159-.292a.873.873 0 0 1 .52-1.255l.319-.094c1.79-.527 1.79-3.065 0-3.592l-.319-.094a.873.873 0 0 1-.52-1.255l.16-.292c.893-1.64-.902-3.433-2.541-2.54l-.292.159a.873.873 0 0 1-1.255-.52z';
+    }
+    if (name === 'bell') {
+      return 'M8 16a2 2 0 0 0 1.985-1.75H6.015A2 2 0 0 0 8 16M8 1.918l-.797.161A4.002 4.002 0 0 0 4 6c0 .628-.134 2.197-.459 3.742-.16.767-.376 1.566-.663 2.258h10.244c-.287-.692-.502-1.49-.663-2.258C12.134 8.197 12 6.628 12 6a4.002 4.002 0 0 0-3.203-3.92zM14.22 12c.223.447.481.801.78 1H1c.299-.199.557-.553.78-1C2.68 10.2 3 6.88 3 6c0-2.42 1.72-4.44 4.005-4.901a1 1 0 1 1 1.99 0A5.002 5.002 0 0 1 13 6c0 .88.32 4.2 1.22 6';
+    }
+    if (name === 'book') {
+      return 'M1 2.828c.885-.37 2.154-.769 3.388-.893 1.33-.134 2.458.063 3.112.656V14.5c-.654-.593-1.782-.79-3.112-.656-1.234.124-2.503.523-3.388.893zm7.5-.237c.654-.593 1.782-.79 3.112-.656 1.234.124 2.503.523 3.388.893v11.909c-.885-.37-2.154-.769-3.388-.893-1.33-.134-2.458.063-3.112.656zM8 1.783C7.015.936 5.587.81 4.287.94 2.934 1.077 1.642 1.48.744 1.85A1.11 1.11 0 0 0 0 2.877v11.798c0 .716.746 1.175 1.383.853.835-.421 2.03-.88 3.105-.987 1.2-.12 2.003.112 2.52.629.548.548 1.444.548 1.992 0 .517-.517 1.32-.748 2.52-.629 1.075.107 2.27.566 3.105.987.637.322 1.383-.137 1.383-.853V2.877c0-.466-.292-.883-.744-1.026-.898-.37-2.19-.773-3.543-.91-1.3-.131-2.728-.005-3.713.842z';
+    }
+    if (name === 'award') {
+      return 'M9.669.864 8 0 6.331.864l-1.858.282-.842 1.68-1.337 1.32.307 1.854-.307 1.854 1.337 1.32.842 1.68 1.858.282L8 12l1.669-.864 1.858-.282.842-1.68 1.337-1.32-.307-1.854.307-1.854-1.337-1.32-.842-1.68zM8 9.5A3.5 3.5 0 1 1 8 2a3.5 3.5 0 0 1 0 7.5M4.5 12.5 3 16l5-2 5 2-1.5-3.5-2.116.321L8 13.5l-1.384-.679z';
+    }
+    if (name === 'shield') {
+      return 'M5.338 1.59 8 0l2.662 1.59a6 6 0 0 0 2.91.766c.446 0 .77.396.697.836-.674 4.19-2.843 7.65-6.269 9.808-3.426-2.158-5.595-5.618-6.269-9.808a.72.72 0 0 1 .697-.836 6 6 0 0 0 2.91-.766M8 1.173 5.85 2.456a7 7 0 0 1-3.093.916c.685 3.64 2.578 6.593 5.243 8.472 2.665-1.879 4.558-4.832 5.243-8.472a7 7 0 0 1-3.093-.916z';
+    }
+    if (name === 'box-arrow-right') {
+      return 'M10 12.5a.5.5 0 0 1-.5.5h-8a.5.5 0 0 1-.5-.5v-9a.5.5 0 0 1 .5-.5h8a.5.5 0 0 1 .5.5v2a.5.5 0 0 0 1 0v-2A1.5 1.5 0 0 0 9.5 2h-8A1.5 1.5 0 0 0 0 3.5v9A1.5 1.5 0 0 0 1.5 14h8a1.5 1.5 0 0 0 1.5-1.5v-2a.5.5 0 0 0-1 0zM15.854 8.354a.5.5 0 0 0 0-.708l-3-3a.5.5 0 0 0-.708.708L14.293 7.5H5.5a.5.5 0 0 0 0 1h8.793l-2.147 2.146a.5.5 0 0 0 .708.708z';
+    }
+    if (name === 'person-circle') {
+      return 'M11 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8m8-7a7 7 0 0 0-5.468 11.37C3.242 11.226 4.805 10 8 10s4.757 1.225 5.468 2.37A7 7 0 0 0 8 1';
+    }
+    if (name === 'lock') {
+      return 'M8 1a2 2 0 0 1 2 2v4H6V3a2 2 0 0 1 2-2m3 6V3a3 3 0 0 0-6 0v4a2 2 0 0 0-2 2v5a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2';
+    }
+    if (name === 'card') {
+      return 'M14 3a1 1 0 0 1 1 1v1H1V4a1 1 0 0 1 1-1zM1 7h14v5a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1zm1-5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2z';
+    }
+    if (name === 'chevron-right') {
+      return 'M4.646 1.646a.5.5 0 0 1 .708 0l6 6a.5.5 0 0 1 0 .708l-6 6a.5.5 0 0 1-.708-.708L10.293 8 4.646 2.354a.5.5 0 0 1 0-.708';
+    }
+    if (name === 'camera') {
+      return 'M10.5 8.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0M2 4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-1.172a2 2 0 0 1-1.414-.586l-.828-.828A2 2 0 0 0 9.172 2H6.828a2 2 0 0 0-1.414.586l-.828.828A2 2 0 0 1 3.172 4z';
+    }
+    if (name === 'eye') {
+      return 'M16 8s-3-5.5-8-5.5S0 8 0 8s3 5.5 8 5.5S16 8 16 8m-8 3.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7';
+    }
+    if (name === 'check-circle') {
+      return 'M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14m3.354-8.646a.5.5 0 0 0-.708-.708L7 9.293 5.354 7.646a.5.5 0 1 0-.708.708l2 2a.5.5 0 0 0 .708 0z';
+    }
+    if (name === 'x-circle') {
+      return 'M8 15A7 7 0 1 1 8 1a7 7 0 0 1 0 14M4.646 4.646a.5.5 0 0 0 0 .708L7.293 8l-2.647 2.646a.5.5 0 0 0 .708.708L8 8.707l2.646 2.647a.5.5 0 0 0 .708-.708L8.707 8l2.647-2.646a.5.5 0 0 0-.708-.708L8 7.293 5.354 4.646a.5.5 0 0 0-.708 0';
+    }
+    return 'M8 3.5a.5.5 0 0 1 .5.5v4l2.5 1.5a.5.5 0 0 1-.5.866l-2.75-1.65A.5.5 0 0 1 7.5 8V4A.5.5 0 0 1 8 3.5M8 16A8 8 0 1 0 8 0a8 8 0 0 0 0 16';
+  }
+
+  private toast(message: string): void {
+    try {
+      promptAction.showToast({ message, duration: 1800 });
+    } catch (err) {
+    }
+  }
+
+  private pageBg(): string {
+    return this.darkMode ? DARK_BG : BG;
+  }
+
+  private surface(): string {
+    return this.darkMode ? DARK_CARD : CARD;
+  }
+
+  private surfaceAlt(): string {
+    return this.darkMode ? '#202C3F' : '#F0F4FA';
+  }
+
+  private primaryText(): string {
+    return this.darkMode ? '#F6F8FC' : TEXT;
+  }
+
+  private secondaryText(): string {
+    return this.darkMode ? '#B9C4D6' : MUTED;
+  }
+
+  private cardShadow(): ShadowOptions {
+    return {
+      radius: this.darkMode ? 0 : 18,
+      color: '#140B4B1A',
+      offsetX: 0,
+      offsetY: 8
+    };
+  }
+}
