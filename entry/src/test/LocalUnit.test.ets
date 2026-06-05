@@ -3,6 +3,7 @@ import { AttendanceService } from '../main/ets/services/AttendanceService';
 import { AccountService } from '../main/ets/services/AccountService';
 import { CourseService } from '../main/ets/services/CourseService';
 import { FaceDemoService } from '../main/ets/services/FaceDemoService';
+import { FaceService } from '../main/ets/services/FaceService';
 import { DEMO_USER } from '../main/ets/models/FaceCheckModels';
 
 export default function localUnitTest() {
@@ -87,6 +88,40 @@ export default function localUnitTest() {
       expect(FaceDemoService.enroll().success).assertTrue();
       expect(FaceDemoService.liveness().success).assertTrue();
       expect(FaceDemoService.compare().success).assertTrue();
+    });
+
+    it('faceServiceCreatesSafePlaceholderProfile', 0, () => {
+      const result = FaceService.enroll('202440011987');
+      expect(result.success).assertTrue();
+      expect(result.method).assertEqual('cameraMock');
+      if (!result.profile) {
+        expect(false).assertTrue();
+        return;
+      }
+      expect(result.profile.studentId).assertEqual('202440011987');
+      expect(result.profile.provider).assertEqual('cameraMock');
+      expect(result.profile.templateDigest.indexOf('fc-') === 0).assertTrue();
+    });
+
+    it('faceServiceFallsBackWhenVisionModeIsSelected', 0, () => {
+      FaceService.useVisionReady(true);
+      const result = FaceService.compare('202440011987');
+      expect(FaceService.runMode()).assertEqual('visionReady');
+      expect(result.success).assertTrue();
+      expect(result.method).assertEqual('cameraMock');
+      FaceService.useVisionReady(false);
+    });
+
+    it('attendanceFailureRecordKeepsReasonAndMethod', 0, () => {
+      const course = CourseService.courseById('course-data-structure');
+      if (!course) {
+        expect(false).assertTrue();
+        return;
+      }
+      const record = AttendanceService.createFailureRecord(DEMO_USER.userId, course, '未授权摄像头，无法完成刷脸签到', new Date(2026, 5, 5, 8, 36));
+      expect(record.status).assertEqual('fail');
+      expect(record.verificationMethod).assertEqual('cameraMock');
+      expect(record.message).assertEqual('未授权摄像头，无法完成刷脸签到');
     });
   });
 }

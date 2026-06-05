@@ -1,11 +1,12 @@
 import { common } from '@kit.AbilityKit';
 import { promptAction } from '@kit.ArkUI';
 import { SECTION_TIMES } from '../data/CourseData';
-import { ANONYMOUS_USER, AttendanceRecord, AttendanceStats, Course, CourseSignState, User } from '../models/FaceCheckModels';
+import { ANONYMOUS_USER, AttendanceRecord, AttendanceStats, Course, CourseSignState, FaceStageStatus, User } from '../models/FaceCheckModels';
 import { AccountService } from '../services/AccountService';
 import { AttendanceService } from '../services/AttendanceService';
+import { CameraPermissionService } from '../services/CameraPermissionService';
 import { CourseService } from '../services/CourseService';
-import { FaceDemoService } from '../services/FaceDemoService';
+import { FaceService } from '../services/FaceService';
 import { PreferenceStore } from '../services/PreferenceStore';
 
 type MainTab = 'home' | 'records' | 'profile' | 'settings';
@@ -49,6 +50,9 @@ struct Index {
   @State livenessAction: string = '请眨眼';
   @State recognitionMessage: string = '等待采集当前人脸样本';
   @State activeCourseId: string = '';
+  @State faceStageStatus: FaceStageStatus = 'waitingPermission';
+  @State cameraReady: boolean = false;
+  @State faceModeLabel: string = FaceService.modeLabel();
 
   aboutToAppear(): void {
     const context = getContext(this) as common.UIAbilityContext;
@@ -474,6 +478,8 @@ struct Index {
       }
       .width('100%')
 
+      this.FaceDataSettingsCard()
+
       Column({ space: 12 }) {
         Text('关于我们')
           .fontSize(16)
@@ -563,7 +569,7 @@ struct Index {
 
   @Builder
   LivenessPage() {
-    this.ImmersiveFacePage('活体检测', `当前动作：${this.livenessAction}`, '模拟检测通过', 'liveness', true)
+    this.ImmersiveFacePage('活体检测', `当前动作：${this.livenessAction}`, '完成活体检测', 'liveness', true)
   }
 
   @Builder
@@ -574,10 +580,7 @@ struct Index {
   @Builder
   ImmersiveFacePage(title: string, message: string, buttonText: string, stage: FlowPage, closeShot: boolean) {
     Stack() {
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor(DARK_BG)
+      this.CameraPreviewSurface(closeShot)
 
       Column() {
         Row() {
@@ -587,12 +590,12 @@ struct Index {
             .padding({ left: 16, right: 16, top: 10, bottom: 10 })
             .backgroundColor('#304056')
             .borderRadius(8)
-            .onClick(() => this.flowPage = 'main')
+            .onClick(() => this.returnFromFaceFlow())
           Text('FaceCheck')
             .fontSize(22)
             .fontWeight(FontWeight.Bold)
             .fontColor(Color.White)
-      this.DefaultAvatar(44)
+          this.DefaultAvatar(44)
         }
         .width('100%')
         .justifyContent(FlexAlign.SpaceBetween)
@@ -618,10 +621,14 @@ struct Index {
               .height(closeShot ? 310 : 280)
               .borderRadius(closeShot ? 120 : 8)
               .border({ width: 3, color: '#0D77FF' })
-            Text('FACE')
-              .fontSize(42)
-              .fontWeight(FontWeight.Bold)
-              .fontColor('#7EAFFF')
+            Column({ space: 10 }) {
+              this.Pill(this.faceStageLabel(), '#FFFFFF', this.faceStageColor())
+              Text(this.cameraReady ? 'CAMERA PREVIEW' : 'DEMO FALLBACK')
+                .fontSize(18)
+                .fontWeight(FontWeight.Bold)
+                .fontColor('#D9E8FF')
+            }
+            .alignItems(HorizontalAlign.Center)
           }
 
           Text(message)
@@ -636,7 +643,7 @@ struct Index {
             .height(54)
             .width(260)
             .fontColor(Color.White)
-            .backgroundColor(BLUE)
+            .backgroundColor(this.faceStageStatus === 'failed' ? RED : BLUE)
             .borderRadius(8)
             .onClick(() => this.handleFaceStageAction(stage))
         }
@@ -644,7 +651,7 @@ struct Index {
 
         Blank()
 
-        Text('Demo 模式：当前页面为视觉流程模拟，后续可替换为华为 Core Vision API')
+        Text(`${this.faceModeLabel}：不保存原始人脸图像，真实 Huawei Vision API 已保留接入点。`)
           .fontSize(13)
           .fontColor('#B8C4D8')
           .margin({ bottom: 28 })
@@ -652,6 +659,34 @@ struct Index {
       .width('100%')
       .height('100%')
     }
+  }
+
+  @Builder
+  CameraPreviewSurface(closeShot: boolean) {
+    Stack() {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(DARK_BG)
+      if (this.cameraReady) {
+        XComponent({ id: 'facecheck-camera-preview', type: XComponentType.SURFACE })
+          .width('100%')
+          .height('100%')
+          .opacity(0.25)
+      }
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor(this.cameraReady ? '#00142799' : '#101722')
+      Column()
+        .width(closeShot ? 520 : 680)
+        .height(closeShot ? 520 : 480)
+        .borderRadius(closeShot ? 260 : 8)
+        .backgroundColor(this.cameraReady ? '#0B67D122' : '#182233')
+        .border({ width: 1, color: this.cameraReady ? '#2D89FF' : '#304056' })
+    }
+    .width('100%')
+    .height('100%')
   }
 
   @Builder
@@ -689,7 +724,7 @@ struct Index {
           .fontWeight(FontWeight.Bold)
           .fontColor(this.primaryText())
           .width('100%')
-        Text('FaceCheck v1 Demo 仅在本地设备保存登录状态、人脸录入状态和签到记录。Demo 模式不会上传人脸图像，不会启用真实摄像头，也不会调用云端识别服务。后续接入真实人脸 API 时，应继续遵守最小化采集、加密存储、明确授权和可撤回原则。')
+        Text('FaceCheck 第二阶段会请求摄像头权限，用于人脸录入、活体检测和刷脸签到的真机验证。当前默认仍为 Demo 安全模式，不保存原始人脸图像，只按学生维度保存本机模板摘要、录入状态和签到记录。你可以在设置页随时清除本机人脸数据；后续接入真实 Huawei Vision API 时，应继续遵守最小化采集、加密存储、明确授权和可撤回原则。')
           .fontSize(17)
           .fontColor(this.secondaryText())
           .lineHeight(28)
@@ -748,7 +783,7 @@ struct Index {
   @Builder
   NavItem(tab: MainTab, label: string) {
     Column({ space: 6 }) {
-      this.IconBox(this.navIconName(tab), 30, 22, this.currentTab === tab ? '#FFFFFF' : this.secondaryText())
+      this.IconBox(this.navIconName(tab), 32, 28, this.currentTab === tab ? '#FFFFFF' : this.secondaryText())
       Text(label)
         .fontSize(14)
         .fontColor(this.currentTab === tab ? Color.White : this.primaryText())
@@ -767,18 +802,56 @@ struct Index {
 
   @Builder
   AppIcon(name: IconName, size: number, color: string) {
-    Stack({ alignContent: Alignment.Center }) {
-      Shape() {
-        Path({ width: 16, height: 16, commands: this.iconCommands(name) })
-      }
-      .viewPort({ x: 0, y: 0, width: 16, height: 16 })
+    Image(this.iconResource(name))
       .width(size)
       .height(size)
-      .fill(color)
-      .stroke(color)
+      .objectFit(ImageFit.Contain)
+      .renderMode(ImageRenderMode.Template)
+      .fillColor(color)
+      .interpolation(ImageInterpolation.High)
+  }
+
+  private iconResource(name: IconName): Resource {
+    if (name === 'house') {
+      return $r('app.media.icon_house');
     }
-    .width(size)
-    .height(size)
+    if (name === 'calendar-check') {
+      return $r('app.media.icon_calendar_check');
+    }
+    if (name === 'person') {
+      return $r('app.media.icon_person');
+    }
+    if (name === 'gear') {
+      return $r('app.media.icon_gear');
+    }
+    if (name === 'bell') {
+      return $r('app.media.icon_bell');
+    }
+    if (name === 'book') {
+      return $r('app.media.icon_book');
+    }
+    if (name === 'award') {
+      return $r('app.media.icon_award');
+    }
+    if (name === 'shield') {
+      return $r('app.media.icon_shield');
+    }
+    if (name === 'person-circle') {
+      return $r('app.media.icon_person_circle');
+    }
+    if (name === 'lock') {
+      return $r('app.media.icon_lock');
+    }
+    if (name === 'card') {
+      return $r('app.media.icon_card');
+    }
+    if (name === 'camera') {
+      return $r('app.media.icon_camera');
+    }
+    if (name === 'check-circle') {
+      return $r('app.media.icon_check_circle');
+    }
+    return $r('app.media.icon_clock');
   }
 
   @Builder
@@ -793,7 +866,7 @@ struct Index {
   @Builder
   IconButton(name: IconName, label: string, action: () => void) {
     Row({ space: 8 }) {
-      this.IconBox(name, 24, 18, MUTED)
+      this.IconBox(name, 28, 22, MUTED)
       Text(label)
         .fontSize(14)
         .fontColor(MUTED)
@@ -814,7 +887,7 @@ struct Index {
         .borderRadius(size / 2)
         .backgroundColor(BLUE_SOFT)
         .border({ width: 1, color: '#D6E6FF' })
-      this.IconBox('person-circle', size, Math.max(18, Math.floor(size * 0.58)), BLUE)
+      this.IconBox('person-circle', size, Math.max(22, Math.floor(size * 0.72)), BLUE)
     }
       .width(size)
       .height(size)
@@ -865,7 +938,7 @@ struct Index {
   @Builder
   CourseRow(course: Course) {
     Row({ space: 14 }) {
-      this.IconBox(course.type === 'lab' ? 'camera' : course.type === 'practice' ? 'award' : 'book', 32, 22, BLUE)
+      this.IconBox(course.type === 'lab' ? 'camera' : course.type === 'practice' ? 'award' : 'book', 36, 28, BLUE)
       Column({ space: 6 }) {
         Text(course.courseName)
           .fontSize(18)
@@ -891,7 +964,7 @@ struct Index {
   @Builder
   TodayCourseRow(course: Course) {
     Row({ space: 14 }) {
-      this.IconBox(course.type === 'lab' ? 'camera' : course.type === 'practice' ? 'award' : 'book', 32, 22, BLUE)
+      this.IconBox(course.type === 'lab' ? 'camera' : course.type === 'practice' ? 'award' : 'book', 36, 28, BLUE)
       Column({ space: 6 }) {
         Text(course.courseName)
           .fontSize(18)
@@ -1084,7 +1157,7 @@ struct Index {
   @Builder
   MenuRow(icon: IconName, title: string, description: string, target: string) {
     Row({ space: 14 }) {
-      this.IconBox(icon, 34, 22, BLUE)
+      this.IconBox(icon, 40, 30, BLUE)
       Column({ space: 4 }) {
         Text(title)
           .fontSize(18)
@@ -1111,7 +1184,7 @@ struct Index {
   @Builder
   SettingsRow(icon: IconName, title: string, description: string, disabled: boolean) {
     Row({ space: 14 }) {
-      this.IconBox(icon, 34, 22, BLUE)
+      this.IconBox(icon, 40, 30, BLUE)
       Column({ space: 4 }) {
         Text(title)
           .fontSize(17)
@@ -1141,7 +1214,7 @@ struct Index {
   @Builder
   SettingsToggleRow() {
     Row({ space: 14 }) {
-      this.IconBox('gear', 34, 22, BLUE)
+      this.IconBox('gear', 40, 30, BLUE)
       Column({ space: 4 }) {
         Text('深色模式')
           .fontSize(17)
@@ -1169,6 +1242,50 @@ struct Index {
   }
 
   @Builder
+  FaceDataSettingsCard() {
+    Column({ space: 12 }) {
+      Text('人脸与隐私')
+        .fontSize(16)
+        .fontColor(this.secondaryText())
+        .width('100%')
+      Row({ space: 14 }) {
+        this.IconBox('shield', 40, 30, BLUE)
+        Column({ space: 4 }) {
+          Text('识别模式')
+            .fontSize(17)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.primaryText())
+          Text(`${this.faceModeLabel}，仅保存本机模板摘要`)
+            .fontSize(13)
+            .fontColor(this.secondaryText())
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+        this.Pill(this.cameraReady ? '相机可用' : '等待授权', this.cameraReady ? GREEN : MUTED, this.cameraReady ? GREEN_SOFT : '#EEF2F8')
+      }
+      .width('100%')
+      .padding(18)
+      .justifyContent(FlexAlign.SpaceBetween)
+      .backgroundColor(this.surface())
+      .borderRadius(8)
+      .shadow(this.cardShadow())
+
+      Button('清除本机人脸数据')
+        .height(50)
+        .width('100%')
+        .fontColor(RED)
+        .backgroundColor(this.surface())
+        .border({ width: 1, color: '#FFD0D0' })
+        .borderRadius(8)
+        .enabled(this.loggedIn && this.faceRegistered)
+        .onClick(() => {
+          this.clearLocalFaceData();
+        })
+    }
+    .width('100%')
+  }
+
+  @Builder
   InputBlock(icon: IconName, label: string, placeholder: string, value: string, password: boolean) {
     Column({ space: 8 }) {
       Text(label)
@@ -1176,7 +1293,7 @@ struct Index {
         .fontColor(this.primaryText())
         .width('100%')
       Row({ space: 10 }) {
-        this.IconBox(icon, 28, 20, this.secondaryText())
+        this.IconBox(icon, 32, 24, this.secondaryText())
         TextInput({ placeholder, text: value })
           .height(56)
           .fontSize(16)
@@ -1251,14 +1368,25 @@ struct Index {
     this.toast('已退出登录');
   }
 
+  private async clearLocalFaceData(): Promise<void> {
+    if (!this.loggedIn) {
+      this.openLogin();
+      return;
+    }
+    await this.store.clearFaceProfile(this.currentStudentId);
+    this.faceRegistered = false;
+    this.user = this.withFaceState(this.user, false);
+    this.faceStageStatus = 'waitingPermission';
+    this.toast('已清除本机人脸数据');
+  }
+
   private handleHomeAction(): void {
     if (!this.loggedIn) {
       this.openLogin();
       return;
     }
     if (!this.faceRegistered) {
-      this.flowMessage = '请正对摄像头，保持光线充足';
-      this.flowPage = 'enroll';
+      this.startEnrollFlow();
       return;
     }
     const course = CourseService.activeSignCourse(this.records);
@@ -1267,8 +1395,7 @@ struct Index {
       return;
     }
     this.activeCourseId = course.courseId;
-    this.livenessAction = '请眨眼';
-    this.flowPage = 'liveness';
+    this.startLivenessFlow();
   }
 
   private handleCourseSignAction(course: Course): void {
@@ -1286,28 +1413,143 @@ struct Index {
       return;
     }
     if (!this.faceRegistered) {
-      this.flowMessage = '请正对摄像头，保持光线充足';
-      this.flowPage = 'enroll';
+      this.startEnrollFlow();
       return;
     }
     this.activeCourseId = course.courseId;
+    this.startLivenessFlow();
+  }
+
+  private startEnrollFlow(): void {
+    this.flowMessage = '录入前请确认授权摄像头；本阶段只保存本机模板摘要，不保存原始人脸图像。';
+    this.prepareFaceStage('enroll');
+  }
+
+  private startLivenessFlow(): void {
     this.livenessAction = '请眨眼';
-    this.flowPage = 'liveness';
+    this.prepareFaceStage('liveness');
+  }
+
+  private async prepareFaceStage(stage: FlowPage): Promise<void> {
+    if (!this.loggedIn) {
+      this.openLogin();
+      return;
+    }
+    if (stage !== 'enroll' && !this.faceRegistered) {
+      this.toast('尚未录入人脸，请先完成录入');
+      this.startEnrollFlow();
+      return;
+    }
+    this.faceModeLabel = FaceService.modeLabel();
+    if (this.cameraReady) {
+      this.faceStageStatus = 'cameraPreview';
+      this.flowPage = stage;
+      return;
+    }
+
+    this.faceStageStatus = 'waitingPermission';
+    this.flowPage = stage;
+    const context = getContext(this) as common.UIAbilityContext;
+    this.faceStageStatus = 'preparingCamera';
+    const permission = await CameraPermissionService.requestCamera(context);
+    if (permission === 'granted') {
+      this.cameraReady = true;
+      this.faceStageStatus = 'cameraPreview';
+      return;
+    }
+    if (permission === 'denied') {
+      this.cameraReady = false;
+      this.faceStageStatus = 'failed';
+      if (stage !== 'enroll') {
+        await this.recordFailedAttendance('未授权摄像头，无法完成刷脸签到');
+      }
+      return;
+    }
+    this.cameraReady = false;
+    this.faceStageStatus = 'demoMode';
+    if (stage === 'enroll') {
+      this.flowMessage = '相机不可用，已切换演示模式。将仅保存本机模板摘要。';
+    } else if (stage === 'liveness') {
+      this.livenessAction = '相机不可用，已切换演示动作检测';
+    } else {
+      this.recognitionMessage = '相机不可用，已切换演示比对';
+    }
+  }
+
+  private returnFromFaceFlow(): void {
+    this.flowPage = 'main';
+    this.faceStageStatus = this.cameraReady ? 'cameraPreview' : 'waitingPermission';
+  }
+
+  private faceStageLabel(): string {
+    if (this.faceStageStatus === 'waitingPermission') {
+      return '等待授权';
+    }
+    if (this.faceStageStatus === 'preparingCamera') {
+      return '准备相机';
+    }
+    if (this.faceStageStatus === 'cameraPreview') {
+      return '相机预览';
+    }
+    if (this.faceStageStatus === 'detecting') {
+      return '检测中';
+    }
+    if (this.faceStageStatus === 'success') {
+      return '检测成功';
+    }
+    if (this.faceStageStatus === 'failed') {
+      return '检测失败';
+    }
+    return 'Demo 模式';
+  }
+
+  private faceStageColor(): string {
+    if (this.faceStageStatus === 'success') {
+      return GREEN;
+    }
+    if (this.faceStageStatus === 'failed') {
+      return RED;
+    }
+    if (this.faceStageStatus === 'demoMode') {
+      return '#6E7FA3';
+    }
+    return BLUE;
+  }
+
+  private async recordFailedAttendance(message: string): Promise<void> {
+    const course = this.activeCourseId.length > 0 ? CourseService.courseById(this.activeCourseId) : CourseService.activeSignCourse(this.records);
+    if (!course || !this.loggedIn) {
+      return;
+    }
+    const record = AttendanceService.createFailureRecord(this.user.userId, course, message);
+    this.records = [record, ...this.records];
+    await this.store.saveRecords(this.currentStudentId, this.records);
   }
 
   private async finishEnroll(): Promise<void> {
-    const result = FaceDemoService.enroll();
+    this.faceStageStatus = 'detecting';
+    const result = FaceService.enroll(this.currentStudentId);
     this.flowMessage = result.message;
     if (result.success) {
+      this.faceStageStatus = 'success';
       this.faceRegistered = true;
       await this.store.setFaceRegistered(this.currentStudentId, true);
+      if (result.profile) {
+        await this.store.saveFaceProfile(this.currentStudentId, result.profile);
+      }
       this.user = this.withFaceState(this.user, true);
       this.flowPage = 'main';
       this.toast('人脸录入成功');
+    } else {
+      this.faceStageStatus = 'failed';
     }
   }
 
   private handleFaceStageAction(stage: FlowPage): void {
+    if (this.faceStageStatus === 'waitingPermission' || (this.faceStageStatus === 'failed' && !this.cameraReady)) {
+      this.prepareFaceStage(stage);
+      return;
+    }
     if (stage === 'enroll') {
       this.finishEnroll();
     } else if (stage === 'liveness') {
@@ -1328,19 +1570,26 @@ struct Index {
   }
 
   private finishLiveness(): void {
-    const result = FaceDemoService.liveness();
+    this.faceStageStatus = 'detecting';
+    const result = FaceService.runLiveness();
     if (result.success) {
+      this.faceStageStatus = 'success';
       this.recognitionMessage = result.message;
-      this.flowPage = 'recognition';
+      this.prepareFaceStage('recognition');
     } else {
+      this.faceStageStatus = 'failed';
+      this.recordFailedAttendance('活体检测失败');
       this.toast('动作未完成，请重试');
     }
   }
 
   private async finishRecognition(): Promise<void> {
-    const result = FaceDemoService.compare();
+    this.faceStageStatus = 'detecting';
+    const result = FaceService.compare(this.currentStudentId);
     if (!result.success) {
+      this.faceStageStatus = 'failed';
       this.recognitionMessage = '人脸匹配失败，请重新识别';
+      await this.recordFailedAttendance('人脸匹配失败，请重新识别');
       return;
     }
     const course = this.activeCourseId.length > 0 ? CourseService.courseById(this.activeCourseId) : CourseService.activeSignCourse(this.records);
@@ -1354,7 +1603,19 @@ struct Index {
       this.flowPage = 'main';
       return;
     }
-    const record = AttendanceService.createSuccessRecord(this.user.userId, course);
+    const state = AttendanceService.courseSignState(course, this.records);
+    if (!state.canSign) {
+      this.faceStageStatus = 'failed';
+      const message = state.status === 'missed' ? '已超过签到窗口' : state.hint;
+      const failRecord = AttendanceService.createFailureRecord(this.user.userId, course, message, new Date(), result.method);
+      this.records = [failRecord, ...this.records];
+      await this.store.saveRecords(this.currentStudentId, this.records);
+      this.toast(message);
+      this.flowPage = 'main';
+      return;
+    }
+    this.faceStageStatus = 'success';
+    const record = AttendanceService.createSuccessRecord(this.user.userId, course, new Date(), result.method);
     this.records = [record, ...this.records];
     await this.store.saveRecords(this.currentStudentId, this.records);
     this.activeCourseId = '';

@@ -1,4 +1,4 @@
-import { AttendanceRecord, AttendanceStats, Course, CourseSignState } from '../models/FaceCheckModels';
+import { AttendanceRecord, AttendanceStats, Course, CourseSignState, VerificationMethod } from '../models/FaceCheckModels';
 
 const BLUE = '#0B67D1';
 const BLUE_SOFT = '#E7F1FF';
@@ -16,7 +16,7 @@ export class AttendanceService {
     });
   }
 
-  static createSuccessRecord(userId: string, course: Course, now: Date = new Date()): AttendanceRecord {
+  static createSuccessRecord(userId: string, course: Course, now: Date = new Date(), method: VerificationMethod = 'mock'): AttendanceRecord {
     const dateKey = AttendanceService.dateKey(now);
     return {
       recordId: `record-${course.courseId}-${now.getTime()}`,
@@ -27,8 +27,24 @@ export class AttendanceService {
       time: AttendanceService.timeText(now),
       displayDate: dateKey,
       status: 'success',
-      verificationMethod: 'mock',
+      verificationMethod: method,
       message: '人脸匹配成功，已完成签到'
+    };
+  }
+
+  static createFailureRecord(userId: string, course: Course, message: string, now: Date = new Date(), method: VerificationMethod = 'cameraMock'): AttendanceRecord {
+    const dateKey = AttendanceService.dateKey(now);
+    return {
+      recordId: `record-fail-${course.courseId}-${now.getTime()}`,
+      userId,
+      courseId: course.courseId,
+      courseName: course.courseName,
+      classroom: course.classroom,
+      time: AttendanceService.timeText(now),
+      displayDate: dateKey,
+      status: 'fail',
+      verificationMethod: method,
+      message
     };
   }
 

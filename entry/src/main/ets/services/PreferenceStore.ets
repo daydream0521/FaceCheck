@@ -1,6 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
-import { AttendanceRecord } from '../models/FaceCheckModels';
+import { AttendanceRecord, FaceProfile } from '../models/FaceCheckModels';
 
 const STORE_NAME = 'facecheck_demo_store';
 const KEY_LOGGED_IN = 'logged_in';
@@ -40,6 +40,37 @@ export class PreferenceStore {
 
   async setFaceRegistered(studentId: string, value: boolean): Promise<void> {
     await this.putBoolean(this.studentKey('face_registered', studentId), value);
+  }
+
+  faceProfile(studentId: string): FaceProfile | undefined {
+    if (!this.pref) {
+      return undefined;
+    }
+    try {
+      const raw = this.pref.getSync(this.studentKey('face_profile', studentId), '') as string;
+      if (raw.length === 0) {
+        return undefined;
+      }
+      return JSON.parse(raw) as FaceProfile;
+    } catch (err) {
+      return undefined;
+    }
+  }
+
+  async saveFaceProfile(studentId: string, profile: FaceProfile): Promise<void> {
+    await this.putString(this.studentKey('face_profile', studentId), JSON.stringify(profile));
+  }
+
+  async clearFaceProfile(studentId: string): Promise<void> {
+    if (!this.pref) {
+      return;
+    }
+    try {
+      this.pref.deleteSync(this.studentKey('face_profile', studentId));
+      this.pref.putSync(this.studentKey('face_registered', studentId), false);
+      await this.pref.flush();
+    } catch (err) {
+    }
   }
 
   isDarkMode(): boolean {

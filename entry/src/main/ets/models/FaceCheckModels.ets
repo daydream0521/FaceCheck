@@ -1,7 +1,9 @@
 export type AttendanceStatus = 'success' | 'fail' | 'pending';
-export type VerificationMethod = 'face' | 'mock';
+export type VerificationMethod = 'face' | 'mock' | 'cameraMock';
 export type CourseType = 'theory' | 'lab' | 'practice';
 export type CourseSignStatus = 'signed' | 'notStarted' | 'active' | 'missed';
+export type FaceRunMode = 'demoSafe' | 'visionReady';
+export type FaceStageStatus = 'waitingPermission' | 'preparingCamera' | 'cameraPreview' | 'detecting' | 'success' | 'failed' | 'demoMode';
 
 export interface User {
   userId: string;
@@ -65,6 +67,22 @@ export interface CourseSignState {
 export interface FaceDemoResult {
   success: boolean;
   message: string;
+}
+
+export interface FaceProfile {
+  studentId: string;
+  templateId: string;
+  registeredAt: string;
+  provider: VerificationMethod;
+  qualityScore: number;
+  templateDigest: string;
+}
+
+export interface FaceServiceResult {
+  success: boolean;
+  message: string;
+  method: VerificationMethod;
+  profile?: FaceProfile;
 }
 
 export const DEMO_USER: User = {

@@ -11,6 +11,10 @@
     {
       "name": "EntryAbility_label",
       "value": "label"
+    },
+    {
+      "name": "camera_permission_reason",
+      "value": "FaceCheck 需要使用摄像头完成人脸录入、活体检测和刷脸签到。"
     }
   ]
 }
