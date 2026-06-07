@@ -69,7 +69,7 @@ class FaceVisionAdapter implements FaceAdapter {
       return await FaceVisionAdapter.runInteractiveLiveness(config);
     } catch (err) {
       const error = err as BusinessError;
-      return FaceService.fail(`活体检测接口异常：${FaceService.errorText(error)}`);
+      return FaceService.fail(`活体检测失败，请重试：${FaceService.errorText(error)}`);
     }
   }
 
@@ -132,7 +132,7 @@ class FaceVisionAdapter implements FaceAdapter {
         await faceComparator.release();
       } catch (releaseErr) {
       }
-      return FaceService.fail('人脸比对接口异常，请重试');
+      return FaceService.fail('人脸比对失败，请重试');
     }
   }
 }
@@ -145,7 +145,7 @@ export class FaceService {
   }
 
   static modeLabel(): string {
-    return FaceService.mode === 'visionReady' ? '真实端侧识别' : 'Demo 备用模式';
+    return FaceService.mode === 'visionReady' ? '真实端侧识别' : '演示模式';
   }
 
   static useVisionReady(value: boolean): void {

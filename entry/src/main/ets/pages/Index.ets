@@ -250,14 +250,6 @@ struct Index {
         .borderRadius(8)
         .onClick(() => this.handleHomeAction())
 
-      Row({ space: 18 }) {
-        Text('人脸数据仅加密存储于本地设备')
-          .fontSize(13)
-          .fontColor(this.secondaryText())
-        Text('符合校级安全标准')
-          .fontSize(13)
-          .fontColor(this.secondaryText())
-      }
     }
     .width('100%')
     .padding({ top: 36, bottom: 32, left: 24, right: 24 })
@@ -466,7 +458,7 @@ struct Index {
               .fontSize(22)
               .fontWeight(FontWeight.Bold)
               .fontColor(this.primaryText())
-            Text(this.loggedIn ? '账号与本地数据已启用' : '登录以同步数据')
+            Text(this.loggedIn ? `你好 ${this.user.name}` : '登录后使用更多功能')
               .fontSize(14)
               .fontColor(this.secondaryText())
           }
@@ -673,7 +665,7 @@ struct Index {
 
         Blank()
 
-        Text(`${this.faceModeLabel}：参考人脸图仅保存在本机沙箱，清除后不会保留。`)
+        Text('照片只保存在本机，可随时清除。')
           .fontSize(13)
           .fontColor('#B8C4D8')
           .margin({ bottom: 28 })
@@ -745,7 +737,7 @@ struct Index {
           .fontWeight(FontWeight.Bold)
           .fontColor(this.primaryText())
           .width('100%')
-        Text('FaceCheck 会请求摄像头权限，用于人脸录入、交互式活体检测和刷脸签到。录入时会在应用本机沙箱保存一份经过混淆处理的参考人脸图，仅用于端侧比对，不上传到服务器，也不会写入签到记录。你可以在设置页随时清除本机人脸数据，清除后需要重新录入。')
+        Text('FaceCheck 会在需要时请求摄像头权限，用于人脸录入、活体检测和刷脸签到。录入的照片只保存在本机，不会上传，也不会写入签到记录。你可以在设置页随时清除，清除后需要重新录入。')
           .fontSize(17)
           .fontColor(this.secondaryText())
           .lineHeight(28)
@@ -804,7 +796,7 @@ struct Index {
   @Builder
   NavItem(tab: MainTab, label: string) {
     Column({ space: 6 }) {
-      this.IconBox(this.navIconName(tab), 32, 28, this.currentTab === tab ? '#FFFFFF' : this.secondaryText())
+      this.IconBox(this.navIconName(tab), 32, 28, this.currentTab === tab ? '#FFFFFF' : this.primaryText())
       Text(label)
         .fontSize(14)
         .fontColor(this.currentTab === tab ? Color.White : this.primaryText())
@@ -878,7 +870,16 @@ struct Index {
   @Builder
   IconBox(name: IconName, boxSize: number, iconSize: number, color: string) {
     Stack({ alignContent: Alignment.Center }) {
-      this.AppIcon(name, iconSize, color)
+      if (name === 'house') {
+        Path({
+          width: boxSize,
+          height: boxSize,
+          commands: 'M16 1L1 14H5V31H12V20H20V31H27V14H31L16 1Z'
+        })
+          .fill(color)
+      } else {
+        this.AppIcon(name, iconSize, color)
+      }
     }
     .width(boxSize)
     .height(boxSize)
@@ -898,6 +899,7 @@ struct Index {
     .backgroundColor(this.surfaceAlt())
     .onClick(action)
   }
+
 
   @Builder
   DefaultAvatar(size: number) {
@@ -1307,13 +1309,12 @@ struct Index {
             .fontSize(17)
             .fontWeight(FontWeight.Medium)
             .fontColor(this.primaryText())
-          Text(`${this.faceModeLabel}，沙箱保存混淆参考图`)
+          Text('真实端侧识别')
             .fontSize(13)
             .fontColor(this.secondaryText())
         }
         .layoutWeight(1)
         .alignItems(HorizontalAlign.Start)
-        this.Pill(this.cameraReady ? '相机可用' : '等待授权', this.cameraReady ? GREEN : MUTED, this.cameraReady ? GREEN_SOFT : '#EEF2F8')
       }
       .width('100%')
       .padding(18)
