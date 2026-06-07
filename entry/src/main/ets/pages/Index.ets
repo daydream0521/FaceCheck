@@ -985,7 +985,7 @@ struct Index {
   @Builder
   TodayCourseRow(course: Course) {
     Row({ space: 14 }) {
-      this.IconBox(course.type === 'lab' ? 'camera' : course.type === 'practice' ? 'award' : 'book', 36, 28, BLUE)
+      this.IconBox('book', 36, 28, BLUE)
       Column({ space: 6 }) {
         Text(course.courseName)
           .fontSize(18)
@@ -1838,7 +1838,7 @@ struct Index {
     if (!state.canSign) {
       this.faceStageStatus = 'failed';
       const message = state.status === 'missed' ? '已超过签到窗口' : state.hint;
-      const failRecord = AttendanceService.createFailureRecord(this.user.userId, course, message, this.now(), result.method);
+      const failRecord = AttendanceService.createFailureRecord(this.user.userId, course, message, this.now(), result.method, true);
       this.records = [failRecord, ...this.records];
       await this.store.saveRecords(this.currentStudentId, this.records);
       this.toast(message);
@@ -1921,7 +1921,7 @@ struct Index {
   }
 
   private stats(): AttendanceStats {
-    return AttendanceService.stats(this.records);
+    return AttendanceService.stats(this.records, CourseService.all(), this.now());
   }
 
   private now(): Date {
@@ -1969,7 +1969,7 @@ struct Index {
       return 'calendar-check';
     }
     if (tab === 'profile') {
-      return 'person';
+      return 'person-circle';
     }
     return 'gear';
   }

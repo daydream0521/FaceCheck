@@ -32,7 +32,7 @@ export class AttendanceService {
     };
   }
 
-  static createFailureRecord(userId: string, course: Course, message: string, now: Date = new Date(), method: VerificationMethod = 'cameraMock'): AttendanceRecord {
+  static createFailureRecord(userId: string, course: Course, message: string, now: Date = new Date(), method: VerificationMethod = 'cameraMock', absence: boolean = false): AttendanceRecord {
     const dateKey = AttendanceService.dateKey(now);
     return {
       recordId: `record-fail-${course.courseId}-${now.getTime()}`,
@@ -44,7 +44,8 @@ export class AttendanceService {
       displayDate: dateKey,
       status: 'fail',
       verificationMethod: method,
-      message
+      message,
+      absence
     };
   }
 
@@ -77,9 +78,45 @@ export class AttendanceService {
     ];
   }
 
-  static stats(records: AttendanceRecord[]): AttendanceStats {
+  static stats(records: AttendanceRecord[], courses: Course[] = [], now: Date = new Date()): AttendanceStats {
     const successCount = records.filter((record: AttendanceRecord) => record.status === 'success').length;
-    const failCount = records.filter((record: AttendanceRecord) => record.status === 'fail').length;
+    const signedKeys = new Set<string>();
+    records.forEach((record: AttendanceRecord) => {
+      if (record.status === 'success') {
+        signedKeys.add(AttendanceService.recordCourseDateKey(record));
+      }
+    });
+
+    const absenceKeys = new Set<string>();
+    records.forEach((record: AttendanceRecord) => {
+      if (record.status !== 'fail') {
+        return;
+      }
+      const key = AttendanceService.recordCourseDateKey(record);
+      if (signedKeys.has(key)) {
+        return;
+      }
+      if (AttendanceService.recordCountsAsAbsence(record)) {
+        absenceKeys.add(key);
+      }
+    });
+
+    const todayKey = AttendanceService.dateKey(now);
+    const nowMinutes = now.getHours() * 60 + now.getMinutes();
+    courses.forEach((course: Course) => {
+      if (course.weekDay !== now.getDay()) {
+        return;
+      }
+      const key = AttendanceService.courseDateKey(course.courseId, todayKey);
+      if (signedKeys.has(key)) {
+        return;
+      }
+      if (nowMinutes > AttendanceService.toMinutes(course.startTime) + 10) {
+        absenceKeys.add(key);
+      }
+    });
+
+    const failCount = absenceKeys.size;
     const total = successCount + failCount;
     const rate = total === 0 ? 0 : Math.round((successCount / total) * 100);
     return {
@@ -158,5 +195,24 @@ export class AttendanceService {
       return 0;
     }
     return Number(parts[0]) * 60 + Number(parts[1]);
+  }
+
+  private static recordCourseDateKey(record: AttendanceRecord): string {
+    return AttendanceService.courseDateKey(record.courseId, record.displayDate);
+  }
+
+  private static courseDateKey(courseId: string, dateKey: string): string {
+    return `${courseId}|${dateKey}`;
+  }
+
+  private static recordCountsAsAbsence(record: AttendanceRecord): boolean {
+    if (record.absence === true) {
+      return true;
+    }
+    const message = record.message || '';
+    return message.indexOf('超过') >= 0 ||
+      message.indexOf('缺勤') >= 0 ||
+      message.indexOf('未签到') >= 0 ||
+      message.indexOf('签到已结束') >= 0;
   }
 }

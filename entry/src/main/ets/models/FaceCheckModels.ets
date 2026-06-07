@@ -48,6 +48,7 @@ export interface AttendanceRecord {
   status: AttendanceStatus;
   verificationMethod: VerificationMethod;
   message: string;
+  absence?: boolean;
 }
 
 export interface AttendanceStats {
