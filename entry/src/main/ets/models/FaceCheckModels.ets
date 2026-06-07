@@ -1,3 +1,5 @@
+import type image from '@ohos.multimedia.image';
+
 export type AttendanceStatus = 'success' | 'fail' | 'pending';
 export type VerificationMethod = 'face' | 'mock' | 'cameraMock';
 export type CourseType = 'theory' | 'lab' | 'practice';
@@ -76,6 +78,8 @@ export interface FaceProfile {
   provider: VerificationMethod;
   qualityScore: number;
   templateDigest: string;
+  referenceImagePath?: string;
+  lastSimilarity?: number;
 }
 
 export interface FaceServiceResult {
@@ -83,6 +87,8 @@ export interface FaceServiceResult {
   message: string;
   method: VerificationMethod;
   profile?: FaceProfile;
+  similarity?: number;
+  pixelMap?: image.PixelMap;
 }
 
 export const DEMO_USER: User = {

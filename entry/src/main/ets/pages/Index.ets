@@ -1,11 +1,14 @@
 import { common } from '@kit.AbilityKit';
 import { promptAction } from '@kit.ArkUI';
+import image from '@ohos.multimedia.image';
 import { SECTION_TIMES } from '../data/CourseData';
-import { ANONYMOUS_USER, AttendanceRecord, AttendanceStats, Course, CourseSignState, FaceStageStatus, User } from '../models/FaceCheckModels';
+import { ANONYMOUS_USER, AttendanceRecord, AttendanceStats, Course, CourseSignState, FaceServiceResult, FaceStageStatus, User, VerificationMethod } from '../models/FaceCheckModels';
 import { AccountService } from '../services/AccountService';
 import { AttendanceService } from '../services/AttendanceService';
 import { CameraPermissionService } from '../services/CameraPermissionService';
 import { CourseService } from '../services/CourseService';
+import { FaceCaptureService } from '../services/FaceCaptureService';
+import { FaceReferenceStore } from '../services/FaceReferenceStore';
 import { FaceService } from '../services/FaceService';
 import { PreferenceStore } from '../services/PreferenceStore';
 
@@ -32,6 +35,11 @@ const DARK_CARD = '#182233';
 @Component
 struct Index {
   private store: PreferenceStore = new PreferenceStore();
+  private captureAttemptSerial: number = 0;
+  private previewStartSerial: number = 0;
+  private livenessSerial: number = 0;
+  private waitingLivenessResult: boolean = false;
+  private facePreviewController: XComponentController = new XComponentController();
 
   @State currentTab: MainTab = 'home';
   @State flowPage: FlowPage = 'main';
@@ -52,6 +60,7 @@ struct Index {
   @State activeCourseId: string = '';
   @State faceStageStatus: FaceStageStatus = 'waitingPermission';
   @State cameraReady: boolean = false;
+  @State cameraPreviewReady: boolean = false;
   @State faceModeLabel: string = FaceService.modeLabel();
   @State demoSignMode: boolean = false;
 
@@ -66,6 +75,14 @@ struct Index {
       this.darkMode = this.store.isDarkMode();
       this.records = this.loggedIn ? this.store.records(this.currentStudentId) : [];
     });
+  }
+
+  onPageShow(): void {
+    if (this.waitingLivenessResult && this.flowPage === 'liveness') {
+      setTimeout(() => {
+        this.fetchLivenessResult('pageShow');
+      }, 500);
+    }
   }
 
   build() {
@@ -566,17 +583,17 @@ struct Index {
 
   @Builder
   FaceEnrollPage() {
-    this.ImmersiveFacePage('人脸录入', this.flowMessage, '开始采集人脸数据', 'enroll', false)
+    this.ImmersiveFacePage('人脸录入', this.flowMessage, '拍摄基准人脸图', 'enroll', false)
   }
 
   @Builder
   LivenessPage() {
-    this.ImmersiveFacePage('活体检测', `当前动作：${this.livenessAction}`, '完成活体检测', 'liveness', true)
+    this.ImmersiveFacePage('活体检测', this.livenessAction, '开始活体检测', 'liveness', true)
   }
 
   @Builder
   RecognitionPage() {
-    this.ImmersiveFacePage('上课识别', this.recognitionMessage, '完成人脸比对', 'recognition', true)
+    this.ImmersiveFacePage('上课识别', this.recognitionMessage, '拍摄当前人脸并比对', 'recognition', true)
   }
 
   @Builder
@@ -611,26 +628,28 @@ struct Index {
             .fontWeight(FontWeight.Bold)
             .fontColor(Color.White)
 
+          Row({ space: 10 }) {
+            this.Pill(this.faceStageLabelFor(stage), '#FFFFFF', this.faceStageColor())
+            Text(this.faceStageModeText(stage))
+              .fontSize(16)
+              .fontWeight(FontWeight.Bold)
+              .fontColor('#D9E8FF')
+          }
+          .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+          .backgroundColor('#101722CC')
+          .borderRadius(8)
+
           Stack() {
             Column()
-              .width(closeShot ? 300 : 420)
-              .height(closeShot ? 420 : 420)
+              .width(closeShot ? 320 : 420)
+              .height(closeShot ? 420 : 440)
               .borderRadius(closeShot ? 150 : 8)
-              .backgroundColor('#24314A')
-              .border({ width: 2, color: '#2D89FF' })
+              .border({ width: 2, color: this.cameraPreviewReady ? '#2D89FF' : '#7EAFFF' })
             Column()
-              .width(closeShot ? 230 : 330)
-              .height(closeShot ? 310 : 280)
+              .width(closeShot ? 250 : 330)
+              .height(closeShot ? 330 : 300)
               .borderRadius(closeShot ? 120 : 8)
               .border({ width: 3, color: '#0D77FF' })
-            Column({ space: 10 }) {
-              this.Pill(this.faceStageLabel(), '#FFFFFF', this.faceStageColor())
-              Text(this.cameraReady ? 'CAMERA PREVIEW' : 'DEMO FALLBACK')
-                .fontSize(18)
-                .fontWeight(FontWeight.Bold)
-                .fontColor('#D9E8FF')
-            }
-            .alignItems(HorizontalAlign.Center)
           }
 
           Text(message)
@@ -645,15 +664,16 @@ struct Index {
             .height(54)
             .width(260)
             .fontColor(Color.White)
-            .backgroundColor(this.faceStageStatus === 'failed' ? RED : BLUE)
+            .backgroundColor(this.faceActionEnabled() ? (this.faceStageStatus === 'failed' ? RED : BLUE) : MUTED)
             .borderRadius(8)
+            .enabled(this.faceActionEnabled())
             .onClick(() => this.handleFaceStageAction(stage))
         }
         .alignItems(HorizontalAlign.Center)
 
         Blank()
 
-        Text(`${this.faceModeLabel}：不保存原始人脸图像，真实 Huawei Vision API 已保留接入点。`)
+        Text(`${this.faceModeLabel}：参考人脸图仅保存在本机沙箱，清除后不会保留。`)
           .fontSize(13)
           .fontColor('#B8C4D8')
           .margin({ bottom: 28 })
@@ -671,20 +691,19 @@ struct Index {
         .height('100%')
         .backgroundColor(DARK_BG)
       if (this.cameraReady) {
-        XComponent({ id: 'facecheck-camera-preview', type: XComponentType.SURFACE })
+        XComponent({ id: 'facecheck-camera-preview', type: XComponentType.SURFACE, controller: this.facePreviewController })
           .width('100%')
           .height('100%')
-          .opacity(0.25)
+          .opacity(1)
       }
       Column()
         .width('100%')
         .height('100%')
-        .backgroundColor(this.cameraReady ? '#00142799' : '#101722')
+        .backgroundColor(this.cameraPreviewReady ? '#00142733' : (this.cameraReady ? '#00142799' : '#101722'))
       Column()
         .width(closeShot ? 520 : 680)
         .height(closeShot ? 520 : 480)
         .borderRadius(closeShot ? 260 : 8)
-        .backgroundColor(this.cameraReady ? '#0B67D122' : '#182233')
         .border({ width: 1, color: this.cameraReady ? '#2D89FF' : '#304056' })
     }
     .width('100%')
@@ -726,7 +745,7 @@ struct Index {
           .fontWeight(FontWeight.Bold)
           .fontColor(this.primaryText())
           .width('100%')
-        Text('FaceCheck 第二阶段会请求摄像头权限，用于人脸录入、活体检测和刷脸签到的真机验证。当前默认仍为 Demo 安全模式，不保存原始人脸图像，只按学生维度保存本机模板摘要、录入状态和签到记录。你可以在设置页随时清除本机人脸数据；后续接入真实 Huawei Vision API 时，应继续遵守最小化采集、加密存储、明确授权和可撤回原则。')
+        Text('FaceCheck 会请求摄像头权限，用于人脸录入、交互式活体检测和刷脸签到。录入时会在应用本机沙箱保存一份经过混淆处理的参考人脸图，仅用于端侧比对，不上传到服务器，也不会写入签到记录。你可以在设置页随时清除本机人脸数据，清除后需要重新录入。')
           .fontSize(17)
           .fontColor(this.secondaryText())
           .lineHeight(28)
@@ -1288,7 +1307,7 @@ struct Index {
             .fontSize(17)
             .fontWeight(FontWeight.Medium)
             .fontColor(this.primaryText())
-          Text(`${this.faceModeLabel}，仅保存本机模板摘要`)
+          Text(`${this.faceModeLabel}，沙箱保存混淆参考图`)
             .fontSize(13)
             .fontColor(this.secondaryText())
         }
@@ -1406,6 +1425,10 @@ struct Index {
       this.openLogin();
       return;
     }
+    const profile = this.store.faceProfile(this.currentStudentId);
+    if (profile && profile.referenceImagePath) {
+      await FaceReferenceStore.clearReference(profile.referenceImagePath);
+    }
     await this.store.clearFaceProfile(this.currentStudentId);
     this.faceRegistered = false;
     this.user = this.withFaceState(this.user, false);
@@ -1454,12 +1477,12 @@ struct Index {
   }
 
   private startEnrollFlow(): void {
-    this.flowMessage = '录入前请确认授权摄像头；本阶段只保存本机模板摘要，不保存原始人脸图像。';
+    this.flowMessage = '录入会拍摄一张清晰正脸照片，作为本机基准人脸图保存，可随时清除。';
     this.prepareFaceStage('enroll');
   }
 
   private startLivenessFlow(): void {
-    this.livenessAction = '请眨眼';
+    this.livenessAction = '点击开始后将拉起系统活体检测';
     this.prepareFaceStage('liveness');
   }
 
@@ -1474,44 +1497,33 @@ struct Index {
       return;
     }
     this.faceModeLabel = FaceService.modeLabel();
-    if (this.cameraReady) {
+    this.flowPage = stage;
+    if (stage === 'liveness') {
+      this.cameraReady = false;
+      this.cameraPreviewReady = false;
       this.faceStageStatus = 'cameraPreview';
-      this.flowPage = stage;
       return;
     }
-
-    this.faceStageStatus = 'waitingPermission';
-    this.flowPage = stage;
     const context = getContext(this) as common.UIAbilityContext;
+    this.cameraReady = true;
+    this.cameraPreviewReady = false;
     this.faceStageStatus = 'preparingCamera';
     const permission = await CameraPermissionService.requestCamera(context);
-    if (permission === 'granted') {
-      this.cameraReady = true;
-      this.faceStageStatus = 'cameraPreview';
-      return;
-    }
     if (permission === 'denied') {
       this.cameraReady = false;
+      this.cameraPreviewReady = false;
       this.faceStageStatus = 'failed';
-      if (stage !== 'enroll') {
-        await this.recordFailedAttendance('未授权摄像头，无法完成刷脸签到');
-      }
+      this.flowMessage = '相机权限被拒绝，请授权后重试';
+      this.recognitionMessage = '相机权限被拒绝，请授权后重试';
       return;
     }
-    this.cameraReady = false;
-    this.faceStageStatus = 'demoMode';
-    if (stage === 'enroll') {
-      this.flowMessage = '相机不可用，已切换演示模式。将仅保存本机模板摘要。';
-    } else if (stage === 'liveness') {
-      this.livenessAction = '相机不可用，已切换演示动作检测';
-    } else {
-      this.recognitionMessage = '相机不可用，已切换演示比对';
-    }
+    this.scheduleFacePreviewStart();
   }
 
   private returnFromFaceFlow(): void {
+    this.stopFacePreview();
     this.flowPage = 'main';
-    this.faceStageStatus = this.cameraReady ? 'cameraPreview' : 'waitingPermission';
+    this.faceStageStatus = 'waitingPermission';
   }
 
   private faceStageLabel(): string {
@@ -1522,7 +1534,7 @@ struct Index {
       return '准备相机';
     }
     if (this.faceStageStatus === 'cameraPreview') {
-      return '相机预览';
+      return '等待采集';
     }
     if (this.faceStageStatus === 'detecting') {
       return '检测中';
@@ -1534,6 +1546,20 @@ struct Index {
       return '检测失败';
     }
     return 'Demo 模式';
+  }
+
+  private faceStageLabelFor(stage: FlowPage): string {
+    if (stage === 'liveness' && this.faceStageStatus === 'cameraPreview') {
+      return '等待检测';
+    }
+    return this.faceStageLabel();
+  }
+
+  private faceStageModeText(stage: FlowPage): string {
+    if (stage === 'liveness') {
+      return 'SYSTEM LIVENESS';
+    }
+    return this.cameraReady ? 'SYSTEM CAMERA' : 'DEMO FALLBACK';
   }
 
   private faceStageColor(): string {
@@ -1549,19 +1575,115 @@ struct Index {
     return BLUE;
   }
 
-  private async recordFailedAttendance(message: string): Promise<void> {
+  private faceActionEnabled(): boolean {
+    return this.faceStageStatus !== 'preparingCamera' && this.faceStageStatus !== 'detecting';
+  }
+
+  private scheduleFacePreviewStart(): void {
+    this.previewStartSerial += 1;
+    const token = this.previewStartSerial;
+    setTimeout(() => {
+      this.startFacePreview(token, 0);
+    }, 800);
+  }
+
+  private async startFacePreview(token: number = this.previewStartSerial, retryCount: number = 0): Promise<void> {
+    if (this.flowPage !== 'enroll' && this.flowPage !== 'recognition') {
+      return;
+    }
+    if (token !== this.previewStartSerial) {
+      return;
+    }
+    const context = getContext(this) as common.UIAbilityContext;
+    const surfaceId = this.currentFaceSurfaceId();
+    if (!surfaceId || surfaceId.length === 0) {
+      if (retryCount < 12) {
+        this.faceStageStatus = 'preparingCamera';
+        setTimeout(() => {
+          this.startFacePreview(token, retryCount + 1);
+        }, 250);
+        return;
+      }
+      this.faceStageStatus = 'failed';
+      this.cameraPreviewReady = false;
+      this.cameraReady = false;
+      this.flowMessage = '相机预览 surface 未就绪，请返回后重试';
+      this.recognitionMessage = '相机预览 surface 未就绪，请返回后重试';
+      return;
+    }
+    const ready = await FaceCaptureService.startPreview(context, surfaceId);
+    if (!ready && retryCount < 3) {
+      this.faceStageStatus = 'preparingCamera';
+      setTimeout(() => {
+        this.startFacePreview(token, retryCount + 1);
+      }, 400);
+      return;
+    }
+    this.cameraPreviewReady = ready;
+    this.cameraReady = ready;
+    this.faceStageStatus = ready ? 'cameraPreview' : 'failed';
+    if (!ready) {
+      this.flowMessage = '前置摄像头预览启动失败，请检查权限后重试';
+      this.recognitionMessage = '前置摄像头预览启动失败，请检查权限后重试';
+    }
+  }
+
+  private stopFacePreview(): void {
+    this.previewStartSerial += 1;
+    this.cameraPreviewReady = false;
+    this.cameraReady = false;
+    FaceCaptureService.releasePreview();
+  }
+
+  private currentFaceSurfaceId(): string {
+    try {
+      return this.facePreviewController.getXComponentSurfaceId();
+    } catch (err) {
+      return '';
+    }
+  }
+
+  private async recordFailedAttendance(message: string, method: VerificationMethod = 'cameraMock'): Promise<void> {
     const course = this.activeCourseId.length > 0 ? CourseService.courseById(this.activeCourseId) : CourseService.activeSignCourse(this.records, this.now());
     if (!course || !this.loggedIn) {
       return;
     }
-    const record = AttendanceService.createFailureRecord(this.user.userId, course, message, this.now());
+    const record = AttendanceService.createFailureRecord(this.user.userId, course, message, this.now(), method);
     this.records = [record, ...this.records];
     await this.store.saveRecords(this.currentStudentId, this.records);
   }
 
   private async finishEnroll(): Promise<void> {
     this.faceStageStatus = 'detecting';
-    const result = FaceService.enroll(this.currentStudentId);
+    const context = getContext(this) as common.UIAbilityContext;
+    const surfaceId = this.currentFaceSurfaceId();
+    if (!this.cameraPreviewReady || surfaceId.length === 0) {
+      this.flowMessage = '相机预览尚未就绪，正在重试';
+      await this.startFacePreview();
+    }
+    this.flowMessage = '正在拍摄并保存本机基准人脸图';
+    const captureToken = this.armCaptureWatchdog('前置摄像头采集超时，请返回后重试。');
+    const capture = await FaceCaptureService.captureFace(context, this.currentFaceSurfaceId());
+    if (!this.isCurrentCaptureAttempt(captureToken)) {
+      return;
+    }
+    this.clearCaptureWatchdog(captureToken);
+    if (!capture) {
+      this.faceStageStatus = 'failed';
+      this.flowMessage = '未获取到人脸图像，请重新采集';
+      return;
+    }
+    let referencePath = '';
+    let digest = '';
+    try {
+      referencePath = await FaceReferenceStore.saveReference(context, this.currentStudentId, capture.buffer);
+      digest = FaceReferenceStore.digest(referencePath);
+    } catch (err) {
+      this.faceStageStatus = 'failed';
+      this.flowMessage = '本机参考图保存失败，请重试';
+      return;
+    }
+    const result = await FaceService.enroll(this.currentStudentId, referencePath, digest);
     this.flowMessage = result.message;
     if (result.success) {
       this.faceStageStatus = 'success';
@@ -1571,9 +1693,13 @@ struct Index {
         await this.store.saveFaceProfile(this.currentStudentId, result.profile);
       }
       this.user = this.withFaceState(this.user, true);
+      this.stopFacePreview();
       this.flowPage = 'main';
       this.toast('人脸录入成功');
     } else {
+      if (referencePath.length > 0) {
+        await FaceReferenceStore.clearReference(referencePath);
+      }
       this.faceStageStatus = 'failed';
     }
   }
@@ -1602,27 +1728,99 @@ struct Index {
     }
   }
 
-  private finishLiveness(): void {
+  private async finishLiveness(): Promise<void> {
+    this.livenessSerial += 1;
+    const token = this.livenessSerial;
+    this.waitingLivenessResult = false;
     this.faceStageStatus = 'detecting';
-    const result = FaceService.runLiveness();
+    this.livenessAction = '正在请求相机权限并启动系统活体检测';
+    const context = getContext(this) as common.UIAbilityContext;
+    const permission = await CameraPermissionService.requestCamera(context);
+    if (permission === 'denied') {
+      this.faceStageStatus = 'failed';
+      this.livenessAction = '相机权限被拒绝，无法启动活体检测';
+      await this.recordFailedAttendance('相机权限被拒绝，无法启动活体检测', FaceService.runMode() === 'visionReady' ? 'face' : 'cameraMock');
+      this.toast('请授权相机后重试');
+      return;
+    }
+    this.livenessAction = '系统活体检测已启动，请按提示完成动作';
+    this.waitingLivenessResult = true;
+    const result = await FaceService.runLiveness();
+    await this.handleLivenessResult(result, token, 'callback');
+  }
+
+  private async fetchLivenessResult(source: string): Promise<void> {
+    if (!this.waitingLivenessResult || this.flowPage !== 'liveness') {
+      return;
+    }
+    const token = this.livenessSerial;
+    const result = await FaceService.readLivenessResult();
+    await this.handleLivenessResult(result, token, source);
+  }
+
+  private async handleLivenessResult(result: FaceServiceResult, token: number, source: string): Promise<void> {
+    if (!this.waitingLivenessResult || token !== this.livenessSerial || this.flowPage !== 'liveness') {
+      return;
+    }
+    if (!result.success && source === 'pageShow' && result.message.indexOf('1008302004') >= 0) {
+      this.livenessAction = '已返回 App，正在等待系统活体检测结果';
+      return;
+    }
+    this.waitingLivenessResult = false;
+    this.livenessSerial += 1;
     if (result.success) {
       this.faceStageStatus = 'success';
+      this.livenessAction = `${result.message}（${source}）`;
       this.recognitionMessage = result.message;
+      this.toast(result.message);
       this.prepareFaceStage('recognition');
     } else {
       this.faceStageStatus = 'failed';
-      this.recordFailedAttendance('活体检测失败');
-      this.toast('动作未完成，请重试');
+      this.livenessAction = result.message;
+      await this.recordFailedAttendance(result.message, result.method);
+      this.toast(result.message);
     }
   }
 
   private async finishRecognition(): Promise<void> {
     this.faceStageStatus = 'detecting';
-    const result = FaceService.compare(this.currentStudentId);
+    const context = getContext(this) as common.UIAbilityContext;
+    const profile = this.store.faceProfile(this.currentStudentId);
+    if (!profile || !profile.referenceImagePath) {
+      this.faceStageStatus = 'failed';
+      this.recognitionMessage = '未找到本机人脸参考图，请重新录入人脸';
+      return;
+    }
+    let referencePixelMap: image.PixelMap;
+    try {
+      referencePixelMap = await FaceReferenceStore.loadReference(profile.referenceImagePath);
+    } catch (err) {
+      this.faceStageStatus = 'failed';
+      this.recognitionMessage = '本机人脸参考图读取失败，请重新录入';
+      return;
+    }
+    this.recognitionMessage = '请拍摄当前人脸用于和本地基准图比对';
+    const surfaceId = this.currentFaceSurfaceId();
+    if (!this.cameraPreviewReady || surfaceId.length === 0) {
+      this.recognitionMessage = '相机预览尚未就绪，正在重试';
+      await this.startFacePreview();
+    }
+    const captureToken = this.armCaptureWatchdog('前置摄像头采集超时，请返回后重试。');
+    const capture = await FaceCaptureService.captureFace(context, this.currentFaceSurfaceId());
+    if (!this.isCurrentCaptureAttempt(captureToken)) {
+      return;
+    }
+    this.clearCaptureWatchdog(captureToken);
+    if (!capture) {
+      this.faceStageStatus = 'failed';
+      this.recognitionMessage = '未获取到当前人脸图像，请重试';
+      return;
+    }
+    const result = await FaceService.compare(this.currentStudentId, referencePixelMap, capture.pixelMap);
     if (!result.success) {
       this.faceStageStatus = 'failed';
-      this.recognitionMessage = '人脸匹配失败，请重新识别';
-      await this.recordFailedAttendance('人脸匹配失败，请重新识别');
+      this.recognitionMessage = result.message;
+      await this.recordFailedAttendance(result.message, result.method);
       return;
     }
     const course = this.activeCourseId.length > 0 ? CourseService.courseById(this.activeCourseId) : CourseService.activeSignCourse(this.records, this.now());
@@ -1648,13 +1846,47 @@ struct Index {
       return;
     }
     this.faceStageStatus = 'success';
+    this.recognitionMessage = result.message;
+    if (result.similarity !== undefined) {
+      profile.lastSimilarity = result.similarity;
+      await this.store.saveFaceProfile(this.currentStudentId, profile);
+    }
     const record = AttendanceService.createSuccessRecord(this.user.userId, course, this.now(), result.method);
+    record.message = result.message;
     this.records = [record, ...this.records];
     await this.store.saveRecords(this.currentStudentId, this.records);
     this.activeCourseId = '';
+    this.stopFacePreview();
     this.flowPage = 'main';
     this.currentTab = 'home';
     this.toast('签到成功');
+  }
+
+  private armCaptureWatchdog(message: string): number {
+    this.captureAttemptSerial += 1;
+    const token = this.captureAttemptSerial;
+    setTimeout(() => {
+      if (this.captureAttemptSerial === token && this.faceStageStatus === 'detecting') {
+        this.captureAttemptSerial += 1;
+        this.faceStageStatus = 'failed';
+        if (this.flowPage === 'enroll') {
+          this.flowMessage = message;
+        } else {
+          this.recognitionMessage = message;
+        }
+      }
+    }, 20000);
+    return token;
+  }
+
+  private clearCaptureWatchdog(token: number): void {
+    if (this.captureAttemptSerial === token) {
+      this.captureAttemptSerial += 1;
+    }
+  }
+
+  private isCurrentCaptureAttempt(token: number): boolean {
+    return this.captureAttemptSerial === token;
   }
 
   private withFaceState(user: User, faceRegistered: boolean): User {

@@ -90,8 +90,9 @@ export default function localUnitTest() {
       expect(FaceDemoService.compare().success).assertTrue();
     });
 
-    it('faceServiceCreatesSafePlaceholderProfile', 0, () => {
-      const result = FaceService.enroll('202440011987');
+    it('faceServiceCreatesSafePlaceholderProfile', 0, async () => {
+      FaceService.useVisionReady(false);
+      const result = await FaceService.enroll('202440011987');
       expect(result.success).assertTrue();
       expect(result.method).assertEqual('cameraMock');
       if (!result.profile) {
@@ -101,15 +102,38 @@ export default function localUnitTest() {
       expect(result.profile.studentId).assertEqual('202440011987');
       expect(result.profile.provider).assertEqual('cameraMock');
       expect(result.profile.templateDigest.indexOf('fc-') === 0).assertTrue();
+      FaceService.useVisionReady(true);
     });
 
-    it('faceServiceFallsBackWhenVisionModeIsSelected', 0, () => {
+    it('faceServiceVisionEnrollCreatesLocalReferenceProfileOnly', 0, async () => {
       FaceService.useVisionReady(true);
-      const result = FaceService.compare('202440011987');
-      expect(FaceService.runMode()).assertEqual('visionReady');
+      const result = await FaceService.enroll('202440011987', '/data/storage/el2/base/files/face_refs/202440011987.fcimg', 'img-demo');
+      expect(result.success).assertTrue();
+      expect(result.method).assertEqual('face');
+      if (!result.profile) {
+        expect(false).assertTrue();
+        return;
+      }
+      expect(result.profile.referenceImagePath).assertEqual('/data/storage/el2/base/files/face_refs/202440011987.fcimg');
+      expect(result.profile.templateDigest).assertEqual('img-demo');
+      expect(result.profile.qualityScore).assertEqual(0);
+    });
+
+    it('faceServiceLivenessDoesNotProvideCompareImageInDemoMode', 0, async () => {
+      FaceService.useVisionReady(false);
+      const result = await FaceService.runLiveness();
+      expect(result.success).assertTrue();
+      expect(result.pixelMap === undefined).assertTrue();
+      FaceService.useVisionReady(true);
+    });
+
+    it('faceServiceUsesDemoBackupWhenSelected', 0, async () => {
+      FaceService.useVisionReady(false);
+      const result = await FaceService.compare('202440011987');
+      expect(FaceService.runMode()).assertEqual('demoSafe');
       expect(result.success).assertTrue();
       expect(result.method).assertEqual('cameraMock');
-      FaceService.useVisionReady(false);
+      FaceService.useVisionReady(true);
     });
 
     it('attendanceFailureRecordKeepsReasonAndMethod', 0, () => {
