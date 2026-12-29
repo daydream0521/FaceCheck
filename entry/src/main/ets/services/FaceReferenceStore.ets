@@ -17,7 +17,7 @@ export class FaceReferenceStore {
   }
 
   static async loadReference(path: string): Promise<image.PixelMap> {
-    const protectedBuffer = FaceReferenceStore.readAll(path);
+    const protectedBuffer: ArrayBuffer = await FaceReferenceStore.readAll(path);
     const plain = FaceReferenceStore.xor(protectedBuffer);
     return await FaceCaptureService.pixelMapFromBuffer(plain);
   }
@@ -30,9 +30,9 @@ export class FaceReferenceStore {
     return `${context.filesDir}/${FACE_DIR}/${studentId}.fcimg`;
   }
 
-  static digest(path: string): string {
+  static async digest(path: string): Promise<string> {
     try {
-      const buffer = FaceReferenceStore.readAll(path);
+      const buffer: ArrayBuffer = await FaceReferenceStore.readAll(path);
       let value = 0;
       const data = new Uint8Array(buffer);
       for (let index = 0; index < data.length; index += 97) {
@@ -51,15 +51,15 @@ export class FaceReferenceStore {
     }
   }
 
-  private static readAll(path: string): ArrayBuffer {
-    const file = fs.openSync(path, fs.OpenMode.READ_ONLY);
+  private static async readAll(path: string): Promise<ArrayBuffer> {
+    const file: fs.File = await fs.open(path, fs.OpenMode.READ_ONLY);
     try {
-      const stat = fs.statSync(path);
-      const buffer = new ArrayBuffer(stat.size);
-      fs.readSync(file.fd, buffer);
+      const stat: fs.Stat = await fs.stat(file.fd);
+      const buffer: ArrayBuffer = new ArrayBuffer(stat.size);
+      await fs.read(file.fd, buffer);
       return buffer;
     } finally {
-      fs.closeSync(file);
+      await fs.close(file);
     }
   }
 

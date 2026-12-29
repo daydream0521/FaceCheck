@@ -171,12 +171,19 @@ export class FaceCaptureService {
   }
 
   static async pixelMapFromBuffer(buffer: ArrayBuffer): Promise<image.PixelMap> {
-    const source = image.createImageSource(buffer);
-    return await source.createPixelMap({
-      desiredSize: {
-        width: 720,
-        height: 720
+    const source: image.ImageSource = image.createImageSource(buffer);
+    try {
+      return await source.createPixelMap({
+        desiredSize: {
+          width: 720,
+          height: 720
+        }
+      });
+    } finally {
+      try {
+        await source.release();
+      } catch (err) {
       }
-    });
+    }
   }
 }

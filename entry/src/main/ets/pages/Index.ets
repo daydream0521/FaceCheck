@@ -1677,7 +1677,7 @@ struct Index {
     let digest = '';
     try {
       referencePath = await FaceReferenceStore.saveReference(context, this.currentStudentId, capture.buffer);
-      digest = FaceReferenceStore.digest(referencePath);
+      digest = await FaceReferenceStore.digest(referencePath);
     } catch (err) {
       this.faceStageStatus = 'failed';
       this.flowMessage = '本机参考图保存失败，请重试';
